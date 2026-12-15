@@ -1,0 +1,107 @@
+# ReelForge: YouTube link → viral Reels → Instagram
+
+Paste a YouTube link. ReelForge downloads it, transcribes it, researches what's trending, has an AI pick the
+best moments and write hooks, captions and hashtags, renders 9:16 Reels with animated captions, and posts them to
+Instagram. Everything runs on your own machine using free tools.
+
+```
+YouTube URL ─► yt-dlp ─► Whisper (local or Groq) ─► trend research ─► Gemini/Groq picks clips
+          ─► FFmpeg (trim · 9:16 reframe · karaoke captions · hook overlay) ─► review in browser ─► Instagram Graph API
+```
+
+> **Use your own videos, a client's, or licensed content.** Downloading from YouTube can break YouTube's terms, and
+> reposting other people's videos can get your Instagram account struck. The UI makes you confirm you have the rights.
+
+## Quick start
+
+Requires **Python 3.10+** and **FFmpeg** on your PATH (`ffmpeg -version`). Windows: `winget install ffmpeg` · Mac: `brew install ffmpeg` · Ubuntu: `sudo apt install ffmpeg`.
+
+```bash
+cd reelforge
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env                                   # then add your keys (below)
+python run.py                                          # open http://127.0.0.1:8000
+python selftest.py                                     # optional: 47 offline checks
+```
+
+The coloured chips at the top of the page show what is connected.
+
+## Keys and accounts: what you need
+
+| What | Needed? | Free? | Where | Put in `.env` |
+|---|---|---|---|---|
+| **Gemini API key** | Strongly recommended (AI clip picking, hooks, captions, trend matching) | Free tier | https://aistudio.google.com/apikey | `GEMINI_API_KEY` |
+| **Groq API key** | Optional. Fast hosted Whisper transcription, and an LLM fallback | Free tier | https://console.groq.com/keys | `GROQ_API_KEY` |
+| **Instagram connection** | Only to auto-post. Without it you still get finished MP4s to download | Free | see below | `IG_USER_ID`, `IG_ACCESS_TOKEN` |
+| Trend research | Nothing to set up (Google Trends + Google News feeds) | Free | n/a | `TRENDS_GEO=IN` |
+| Cloudflare Tunnel | Optional, see "Posting method" | Free | `cloudflared` | `PUBLIC_BASE_URL` |
+
+With **no keys at all** the app still works: it transcribes locally and picks clips with a rule-based heuristic.
+Quality is noticeably lower, with no AI-written hooks or trend matching.
+
+No plugins are needed. There is nothing to install in your browser.
+
+## Connect Instagram
+
+1. Your Instagram must be a **Professional** account (Business or Creator).
+2. Create an app at https://developers.facebook.com → add the **Instagram** product.
+3. Pick one route:
+   - **Facebook Login route** (account linked to a Facebook Page): in the Graph API Explorer request `instagram_basic`,
+     `instagram_content_publish`, `pages_show_list`, `pages_read_engagement`; make a long-lived token. Find your IG user id with
+     `GET /me/accounts?fields=instagram_business_account`. Keep `IG_API_HOST=graph.facebook.com`.
+   - **Instagram Login route**: use "Instagram API with Instagram Login" with the `instagram_business_content_publish`
+     permission; set `IG_API_HOST=graph.instagram.com`; your id comes from `GET /me`.
+4. Put the id and token in `.env`, restart, and use the **Instagram** chip / try posting one clip.
+
+While your Meta app is in *Development* mode it can post to accounts that have a role on the app (your own), so App Review is only
+needed if you later build this for other people's accounts. Tokens expire (long-lived ≈ 60 days), so regenerate when posting starts failing.
+Instagram caps API publishing per account per 24h (around 100; check Meta's current docs). Meta changes the API, so if a call fails,
+set `GRAPH_VERSION` to the current version.
+
+### Posting method
+- **Default: direct upload** (resumable upload). Nothing public is needed.
+- **Public URL mode**: set `PUBLIC_BASE_URL` to an https URL that reaches this app, for example
+  `cloudflared tunnel --url http://localhost:8000`. Instagram then downloads each clip from `/media/<job>/<clip>.mp4`.
+  **Set `APP_PASSWORD` first**, because the tunnel exposes your UI. Only the finished clips under `/media/` stay open for Instagram;
+  the source video and transcripts are never served.
+
+## How it picks "viral" clips
+
+1. **Trend research**: current trending searches in your country (Google Trends) plus fresh news headlines about the
+   video's topic (Google News), using your niche keywords, the video's tags and its title.
+2. **AI selection**: Gemini/Groq receives the timestamped transcript plus that research and chooses self-contained moments with
+   a strong first 3 seconds, a payoff and a clean ending. It writes the on-screen hook, caption (with a comment/save prompt) and hashtags,
+   and notes the trend angle it used. It is told never to mislead.
+3. **Snap + validate**: timestamps snap to sentence boundaries, lengths are enforced, and overlapping clips are dropped.
+4. **Render**: 1080×1920, H.264/AAC, loudness-normalised, word-by-word captions in the safe zone, hook text over the first 3 seconds.
+
+**Honest limits:** nobody can guarantee views. The 0-100 score is the AI's estimate, not a prediction. Instagram doesn't offer
+free hashtag-trend data, so "trending" here means what's trending on Google/News in your region. You get the best results from
+strong source videos, so review every clip, edit the hook or caption, and post at times your audience is active.
+
+## Settings that matter (`.env`)
+
+`TRENDS_GEO` (country) · `WHISPER_MODEL_SIZE` (`tiny`/`base`/`small`/`medium` for local transcription) · `MAX_HASHTAGS` ·
+`CAPTION_FONT` (an installed bold font, e.g. `Montserrat ExtraBold`) · `MAX_SOURCE_MINUTES` · `APP_PASSWORD`.
+
+## Troubleshooting
+
+- **YouTube download fails / "confirm you're not a bot"**: update (`pip install -U yt-dlp`), export a `cookies.txt` from your
+  browser and set `YTDLP_COOKIES_FILE`, and see yt-dlp's docs about its JavaScript runtime requirement.- **First local transcription is slow**: it downloads the Whisper model once. Use `WHISPER_MODEL_SIZE=tiny`, or add a Groq key.
+- **Gemini/Groq 429 errors**: free-tier rate limits. The app retries; for long videos wait a minute and retry.
+- **Smart reframe just centre-crops**: that happens when no face is found or OpenCV 5.x is installed (it lacks the face data file).
+  Use `opencv-python-headless<5` as pinned in `requirements.txt`.
+- **Instagram "media not ready" / error codes**: the clip log in the UI shows Instagram's own message. Common causes are an expired
+  token, a missing permission, or a non-Professional account.
+
+## Project layout
+
+```
+app/main.py        FastAPI routes + UI hosting      app/clipper.py     AI/heuristic clip picking
+app/pipeline.py    stage orchestration              app/render.py      FFmpeg + captions + reframing
+app/downloader.py  yt-dlp                           app/instagram.py   Graph API publishing
+app/transcribe.py  Whisper (local/Groq)             app/trends.py      Google Trends/News research
+app/llm.py         Gemini / Groq JSON clients       static/index.html  the website
+```
+Job data lives in `data/jobs/<id>/` (source video, transcript, clips). Delete a folder to remove a job.

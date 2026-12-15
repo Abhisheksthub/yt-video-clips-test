@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReelForge · YouTube to Instagram Reels</title>
+<style>
+:root{--bg:#0a0a0f;--panel:#13131b;--panel2:#1a1a25;--line:#2a2a3a;--text:#f3f3f8;--muted:#9696ad;
+--accent:#ff5c8a;--accent2:#ffb347;--ok:#35d49a;--bad:#ff6b6b;--warn:#ffc24b;--radius:16px}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 500px at 80% -10%,#2a1230 0,transparent 60%),var(--bg);color:var(--text);
+font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 18px 80px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.logo{font-weight:800;font-size:22px;letter-spacing:-.02em}
+.logo span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{font-size:12px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--muted)}
+.chip b{color:var(--text);font-weight:600}
+.chip.ok{border-color:#1f5a47}.chip.warn{border-color:#6b5320}.chip.bad{border-color:#6b2a2a}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:18px}
+h2{margin:0 0 12px;font-size:16px;letter-spacing:-.01em}
+label{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px}
+input[type=text],input[type=number],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+border-radius:10px;padding:10px 12px;font:inherit;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+textarea{resize:vertical;min-height:92px}
+.row{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:12px}
+.check{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;color:var(--text);margin-top:12px}
+.check input{margin-top:3px;accent-color:var(--accent)}
+.check small{color:var(--muted);display:block}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:10px 16px;font-weight:600;color:#12060a;
+background:linear-gradient(90deg,var(--accent),var(--accent2))}
+button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.big{width:100%;padding:13px;font-size:16px;margin-top:16px}
+.err{color:var(--bad);font-size:13.5px;margin-top:10px;white-space:pre-wrap}
+.steps{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 14px}
+.step{flex:1;min-width:120px;font-size:12.5px;padding:8px 10px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.step.done{color:var(--ok);border-color:#1f5a47}
+.step.now{color:var(--text);border-color:var(--accent)}
+.step.fail{color:var(--bad);border-color:#6b2a2a}
+.bar{height:8px;background:var(--panel2);border-radius:99px;overflow:hidden}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .5s}
+.msg{font-size:13.5px;color:var(--muted);margin-top:8px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tag{font-size:12px;padding:4px 9px;border-radius:99px;background:var(--panel2);border:1px solid var(--line)}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
+.clip{background:var(--panel2);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.vid{aspect-ratio:9/16;background:#000;position:relative;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px}
+.vid video{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.score{position:absolute;top:10px;left:10px;z-index:2;background:rgba(0,0,0,.65);padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700}
+.cbody{padding:12px;display:flex;flex-direction:column;gap:9px}
+.cbody textarea{min-height:110px;font-size:13.5px}
+.why{font-size:12.5px;color:var(--muted)}
+.why b{color:var(--text)}
+.pub{font-size:13px}
+.pub.ok{color:var(--ok)}.pub.bad{color:var(--bad)}
+a{color:var(--accent2)}
+.hist{display:flex;flex-direction:column;gap:6px}
+.hist button{text-align:left;background:var(--panel2);color:var(--text);border:1px solid var(--line);font-weight:500;display:flex;justify-content:space-between;gap:10px}
+.hist small{color:var(--muted)}
+details summary{cursor:pointer;color:var(--muted);font-size:13px}
+pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;overflow:auto;background:var(--panel2);padding:10px;border-radius:10px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Reel<span>Forge</span></div>
+    <div class="chips" id="chips"></div>
+  </header>
+
+  <div class="card">
+    <h2>1 · Paste a YouTube link</h2>
+    <label for="url">YouTube video URL</label>
+    <input type="text" id="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
+    <div class="row">
+      <div><label for="niche">Niche / keywords (optional)</label><input type="text" id="niche" placeholder="e.g. personal finance, fitness"></div>
+      <div><label for="num">Number of clips</label><input type="number" id="num" value="3" min="1" max="8"></div>
+      <div><label for="minl">Min length (s)</label><input type="number" id="minl" value="20" min="8" max="90"></div>
+      <div><label for="maxl">Max length (s)</label><input type="number" id="maxl" value="60" min="15" max="180"></div>
+      <div><label for="reframe">Reframe to 9:16</label>
+        <select id="reframe"><option value="smart">Smart (follow faces)</option><option value="fill">Centre crop</option><option value="blur">Blurred background</option></select></div>
+      <div><label for="lang">Spoken language (optional)</label><input type="text" id="lang" placeholder="auto  ·  en, hi…" maxlength="8"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="rights"><span>I own this video or have permission to reuse it on Instagram.<small>Reposting other people's content can get your account struck. Use your own or licensed videos.</small></span></label>
+    <label class="check"><input type="checkbox" id="auto"><span>Auto-post the top-scoring clip to Instagram when ready<small>Otherwise you review every clip first (recommended).</small></span></label>
+    <button class="big" id="go">Generate Reels</button>
+    <div class="err" id="formErr"></div>
+  </div>
+
+  <div class="card hidden" id="progressCard">
+    <h2 id="jobTitle">Working…</h2>
+    <div class="steps" id="steps"></div>
+    <div class="bar"><i id="bar" style="width:0"></i></div>
+    <div class="msg" id="msg"></div>
+    <div class="err" id="jobErr"></div>
+    <div id="researchBox" class="hidden" style="margin-top:14px">
+      <label>Trend research used for this video (Google Trends + Google News)</label>
+      <div class="tags" id="trendTags"></div>
+    </div>
+    <details style="margin-top:12px"><summary>Activity log</summary><pre id="log"></pre></details>
+  </div>
+
+  <div class="card hidden" id="clipsCard">
+    <h2>2 · Review, tweak and post</h2>
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <div class="card">
+    <h2>Recent jobs</h2>
+    <div class="hist" id="hist"><small style="color:var(--muted)">Nothing yet.</small></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const STAGES = [["download","Download"],["transcribe","Transcribe"],["research","Trend research"],["select","Pick clips"],["render","Render"],["ready","Ready"]];
+let health = {}, currentJob = null, timer = null, lastSig = "";
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(data.detail || ("Request failed (" + r.status + ")"));
+  return data;
+}
+
+function chip(label, value, level) { return `<span class="chip ${level}">${esc(label)} <b>${esc(value)}</b></span>`; }
+
+async function loadHealth() {
+  health = await api("/api/health");
+  const llm = health.llm_provider === "none" ? ["none (basic mode)", "warn"] : [health.llm_provider, "ok"];
+  $("chips").innerHTML =
+    chip("FFmpeg", health.ffmpeg ? "ok" : "missing", health.ffmpeg ? "ok" : "bad") +
+    chip("Transcribe", health.transcribe_provider, "ok") +
+    chip("AI clips", llm[0], llm[1]) +
+    chip("Trends", health.trends_geo, "ok") +
+    chip("Instagram", health.instagram ? "connected" : "not connected", health.instagram ? "ok" : "warn");
+}
+
+async function loadHist() {
+  const list = await api("/api/jobs");
+  if (!list.length) return;
+  $("hist").innerHTML = list.map(j =>
+    `<button data-job="${j.id}"><span>${esc(j.title || j.url)}</span><small>${esc(j.status)} · ${j.clips} clips</small></button>`).join("");
+}
+$("hist").addEventListener("click", e => {
+  const b = e.target.closest("[data-job]");
+  if (b) open(b.dataset.job);
+});
+
+$("go").onclick = async () => {
+  $("formErr").textContent = "";
+  $("go").disabled = true;
+  try {
+    const res = await api("/api/jobs", {method: "POST", body: JSON.stringify({
+      url: $("url").value.trim(), niche: $("niche").value.trim(),
+      num_clips: +$("num").value, min_len: +$("minl").value, max_len: +$("maxl").value,
+      reframe: $("reframe").value, language: $("lang").value.trim(),
+      auto_publish: $("auto").checked, rights_confirmed: $("rights").checked})});
+    open(res.id);
+  } catch (e) { $("formErr").textContent = e.message; }
+  $("go").disabled = false;
+};
+
+function open(id) {
+  currentJob = id; lastSig = "";
+  $("progressCard").classList.remove("hidden");
+  clearInterval(timer);
+  poll();
+  timer = setInterval(poll, 2000);
+  window.scrollTo({top: $("progressCard").offsetTop - 10, behavior: "smooth"});
+}
+
+async function poll() {
+  if (!currentJob) return;
+  let job;
+  try { job = await api("/api/jobs/" + currentJob); } catch (e) { return; }
+  renderJob(job);
+  const busy = job.status === "running" || job.status === "queued" ||
+    job.clips.some(c => c.status === "rendering" || c.status === "queued" || (c.publish && c.publish.status === "publishing"));
+  if (!busy) { clearInterval(timer); loadHist(); }
+}
+
+function renderJob(job) {
+  $("jobTitle").textContent = job.meta.title || job.url;
+  const idx = STAGES.findIndex(s => s[0] === job.stage);
+  $("steps").innerHTML = STAGES.map((s, i) => {
+    let cls = "";
+    if (job.status === "error" && i === idx) cls = "fail";
+    else if (i < idx || job.stage === "ready") cls = "done";
+    else if (i === idx) cls = "now";
+    return `<div class="step ${cls}">${esc(s[1])}</div>`;
+  }).join("");
+  $("bar").style.width = job.progress + "%";
+  $("msg").textContent = job.status === "error" ? "" : job.message;
+  $("jobErr").textContent = job.error || "";
+  $("log").textContent = (job.log || []).map(l => new Date(l.t * 1000).toLocaleTimeString() + "  " + l.msg).join("\n");
+
+  const tags = [...(job.trends || []).slice(0, 10).map(t => "🔥 " + t.title), ...(job.news || []).slice(0, 4).map(n => "📰 " + n)];
+  $("researchBox").classList.toggle("hidden", !tags.length);
+  $("trendTags").innerHTML = tags.map(t => `<span class="tag">${esc(t)}</span>`).join("");
+
+  $("clipsCard").classList.toggle("hidden", !job.clips.length);
+  const sig = job.clips.map(c => [c.id, c.status, c.hook, (c.publish || {}).status, (c.publish || {}).permalink].join("|")).join(";");
+  if (sig !== lastSig) { lastSig = sig; renderClips(job); }
+}
+
+function renderClips(job) {
+  $("grid").innerHTML = job.clips.map(c => {
+    const p = c.publish || {};
+    const ready = c.status === "ready";
+    let pub = "";
+    if (p.status === "published") pub = `<div class="pub ok">✅ Posted${p.permalink ? ` · <a href="${esc(p.permalink)}" target="_blank" rel="noopener">view on Instagram</a>` : ""}</div>`;
+    else if (p.status === "publishing") pub = `<div class="pub">⏳ Posting to Instagram…</div>`;
+    else if (p.status === "error") pub = `<div class="pub bad">Post failed: ${esc(p.error)}</div>`;
+    if (c.status === "error") pub += `<div class="pub bad">Render failed: ${esc(c.error)}</div>`;
+    const media = ready
+      ? `<video controls playsinline preload="metadata" poster="/media/${job.id}/${c.id}.jpg" src="/media/${job.id}/${c.id}.mp4"></video>`
+      : `<span>${c.status === "error" ? "Render failed" : "Rendering…"}</span>`;
+    const locked = p.status === "published" || p.status === "publishing";
+    return `<div class="clip" data-clip="${c.id}">
+      <div class="vid"><span class="score">🔥 ${c.score}</span>${media}</div>
+      <div class="cbody">
+        <div class="why"><b>${Math.round(c.duration)}s</b> · ${esc(c.reason)}${c.trend_angle ? `<br><b>Trend angle:</b> ${esc(c.trend_angle)}` : ""}</div>
+        <div><label>On-screen hook (first 3 seconds)</label>
+          <div style="display:flex;gap:6px"><input type="text" data-f="hook" value="${esc(c.hook)}" maxlength="120" ${locked ? "disabled" : ""}>
+          <button class="ghost" data-act="rerender" ${locked || c.status === "rendering" ? "disabled" : ""}>Re-render</button></div></div>
+        <div><label>Caption</label><textarea data-f="caption" ${locked ? "disabled" : ""}>${esc(c.caption)}</textarea></div>
+        <div><label>Hashtags</label><input type="text" data-f="hashtags" value="${esc((c.hashtags || []).join(" "))}" ${locked ? "disabled" : ""}></div>
+        ${pub}
+        <button data-act="post" ${(!ready || locked || !health.instagram) ? "disabled" : ""}>${health.instagram ? "Post to Instagram" : "Connect Instagram to post"}</button>
+        ${ready ? `<a href="/media/${job.id}/${c.id}.mp4" download="reel-${c.id}.mp4" style="font-size:13px">Download MP4</a>` : ""}
+      </div></div>`;
+  }).join("");
+}
+
+let saveT = {};
+$("grid").addEventListener("input", e => {
+  const card = e.target.closest("[data-clip]"); const f = e.target.dataset.f;
+  if (!card || !f || f === "hook") return;
+  clearTimeout(saveT[card.dataset.clip + f]);
+  saveT[card.dataset.clip + f] = setTimeout(() => save(card), 600);
+});
+async function save(card) {
+  const body = {caption: card.querySelector('[data-f=caption]').value,
+    hashtags: card.querySelector('[data-f=hashtags]').value.split(/\s+/).filter(Boolean)};
+  try { await api(`/api/jobs/${currentJob}/clips/${card.dataset.clip}`, {method: "PATCH", body: JSON.stringify(body)}); } catch (e) {}
+}
+$("grid").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-act]"); if (!btn) return;
+  const card = btn.closest("[data-clip]"); const id = card.dataset.clip;
+  btn.disabled = true;
+  try {
+    if (btn.dataset.act === "post") {
+      await save(card);
+      await api(`/api/jobs/${currentJob}/clips/${id}/publish`, {method: "POST"});
+    } else if (btn.dataset.act === "rerender") {
+      await api(`/api/jobs/${currentJob}/clips/${id}/rerender`, {method: "POST", body: JSON.stringify({hook: card.querySelector('[data-f=hook]').value})});
+    }
+    clearInterval(timer); poll(); timer = setInterval(poll, 2000);
+  } catch (err) { alert(err.message); btn.disabled = false; }
+});
+
+loadHealth().catch(() => {});
+loadHist().catch(() => {});
+</script>
+</body>
+</html>
