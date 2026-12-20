@@ -14,7 +14,7 @@ const enc = new TextEncoder();
 const SECURITY = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
-  "Referrer-Policy": "no-referrer",
+  "Referrer-Policy": "same-origin",
 };
 
 // ------------------------------------------------------------------ crypto
@@ -60,6 +60,13 @@ function getCookie(request, name) {
     if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
   }
   return "";
+}
+
+// Same-site check for state-changing requests. Browsers send "Origin: null" in some same-site cases
+// (e.g. strict referrer policies), so also accept Sec-Fetch-Site: same-origin, which pages cannot forge.
+function sameSite(request, url) {
+  if (request.headers.get("Origin") === url.origin) return true;
+  return request.headers.get("Sec-Fetch-Site") === "same-origin";
 }
 
 function sessionCookie(value, maxAge) {
@@ -158,8 +165,7 @@ export default {
 
     if (path === "/login") {
       if (request.method === "POST") {
-        const origin = request.headers.get("Origin");
-        if (origin && origin !== url.origin) return json({ detail: "Cross-site request blocked." }, 403);
+        if (!sameSite(request, url)) return json({ detail: "Cross-site request blocked." }, 403);
         let password = "";
         try {
           password = String((await request.formData()).get("password") || "");
@@ -182,7 +188,7 @@ export default {
     }
 
     // CSRF: state-changing calls must come from this very site.
-    if (unsafe && request.headers.get("Origin") !== url.origin) {
+    if (unsafe && !sameSite(request, url)) {
       return json({ detail: "Cross-site request blocked." }, 403);
     }
 

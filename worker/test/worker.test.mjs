@@ -91,6 +91,13 @@ check(r.status === 401, "wrong password rejected");
 r = await req("/login", { ...form(SECRETS.APP_PASSWORD), headers: { Origin: "https://evil.example", "Content-Type": "application/x-www-form-urlencoded" } });
 check(r.status === 403, "cross-site login POST blocked");
 
+// Browsers can send "Origin: null" (strict referrer policy); same-origin must still work, cross-site must not.
+const nullOrigin = (pw, site) => ({ method: "POST", headers: { Origin: "null", "Sec-Fetch-Site": site, "Content-Type": "application/x-www-form-urlencoded" }, body: `password=${encodeURIComponent(pw)}` });
+r = await req("/login", nullOrigin(SECRETS.APP_PASSWORD, "cross-site"));
+check(r.status === 403, "Origin:null + Sec-Fetch-Site cross-site blocked");
+r = await req("/login", nullOrigin(SECRETS.APP_PASSWORD, "same-origin"));
+check(r.status === 303 && /rf_session=/.test(r.headers.get("set-cookie") || ""), "login works when browser sends Origin:null (same-origin)");
+
 r = await req("/login", form(SECRETS.APP_PASSWORD));
 const setCookie = r.headers.get("set-cookie") || "";
 check(r.status === 303 && /HttpOnly/.test(setCookie) && /Secure/.test(setCookie) && /SameSite=Lax/.test(setCookie), "correct password sets a secure session cookie");
@@ -109,6 +116,9 @@ r = await req("/api/jobs", { method: "POST", headers: { ...auth, Origin: BASE, "
   body: JSON.stringify({ url: "https://www.youtube.com/watch?v=abc", rights_confirmed: false }) });
 const body = await r.json();
 check(r.status === 400 && /permission/.test(body.detail), "POST passes through and backend validation message returns intact");
+
+r = await req("/api/jobs", { method: "POST", headers: { ...auth, Origin: "null", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: "{}" });
+check(r.status !== 403 || !(await r.text()).includes("Cross-site"), "API POST with Origin:null from same-origin is accepted");
 
 r = await req(`/media/${jobId}/${clipId}.mp4`, { headers: { ...auth, Range: "bytes=10-109" } });
 const buf = Buffer.from(await r.arrayBuffer());
