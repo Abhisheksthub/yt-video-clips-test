@@ -243,4 +243,13 @@ with TestClient(app) as client:
     check(client.get("/api/health", auth=("me", "pw123")).status_code == 200, "APP_PASSWORD accepts correct password")
     check(client.get(f"/media/{job_id}/{cid}.mp4").status_code == 200, "/media stays reachable for Instagram")
 
+    # gateway mode: ORIGIN_SECRET locks everything, including /media
+    settings.app_password, settings.origin_secret = "", "gw-secret-1"
+    check(client.get("/api/health").status_code == 403, "ORIGIN_SECRET: request without header refused")
+    check(client.get("/api/health", headers={"X-Origin-Secret": "wrong"}).status_code == 403, "ORIGIN_SECRET: wrong header refused")
+    check(client.get(f"/media/{job_id}/{cid}.mp4").status_code == 403, "ORIGIN_SECRET: /media also locked")
+    check(client.get("/api/health", headers={"X-Origin-Secret": "gw-secret-1"}).status_code == 200, "ORIGIN_SECRET: correct header accepted")
+    rng = client.get(f"/media/{job_id}/{cid}.mp4", headers={"X-Origin-Secret": "gw-secret-1", "Range": "bytes=0-99"})
+    check(rng.status_code == 206 and len(rng.content) == 100, "video Range requests work (needed for playback)")
+
 print(f"\nAll {ok_count} checks passed.")

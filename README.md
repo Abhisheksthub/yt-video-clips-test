@@ -12,6 +12,11 @@ YouTube URL ─► yt-dlp ─► Whisper (local or Groq) ─► trend research �
 > **Use your own videos, a client's, or licensed content.** Downloading from YouTube can break YouTube's terms, and
 > reposting other people's videos can get your Instagram account struck. The UI makes you confirm you have the rights.
 
+## Put it on the web
+
+A Cloudflare Worker (login + website) in front of this app on your PC, reached through a private tunnel, so you can use it from any device:
+**[docs/DEPLOY.md](docs/DEPLOY.md)**.
+
 ## Quick start
 
 Requires **Python 3.10+** and **FFmpeg** on your PATH (`ffmpeg -version`). Windows: `winget install ffmpeg` · Mac: `brew install ffmpeg` · Ubuntu: `sudo apt install ffmpeg`.

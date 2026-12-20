@@ -51,6 +51,9 @@ class Settings:
 
         # --- App ---
         self.app_password = _env("APP_PASSWORD")
+        # Shared secret the Cloudflare Worker sends in X-Origin-Secret. When set, every request
+        # without it is refused, so only the Worker (via the private tunnel) can use the app.
+        self.origin_secret = _env("ORIGIN_SECRET")
         self.caption_font = _env("CAPTION_FONT", "Arial")
         self.max_hashtags = _int("MAX_HASHTAGS", 5)
         self.max_source_minutes = _int("MAX_SOURCE_MINUTES", 120)

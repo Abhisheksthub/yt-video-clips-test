@@ -69,7 +69,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 <div class="wrap">
   <header>
     <div class="logo">Reel<span>Forge</span></div>
-    <div class="chips" id="chips"></div>
+    <div class="chips"><span id="chips" style="display:contents"></span><a class="chip" href="/logout" id="logout" style="display:none;text-decoration:none">Sign out</a></div>
   </header>
 
   <div class="card">
@@ -126,6 +126,7 @@ async function api(path, opts = {}) {
   const r = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
   let data = {};
   try { data = await r.json(); } catch (e) {}
+  if (r.status === 401 && location.pathname !== "/login") { location.href = "/login"; throw new Error("Please sign in."); }
   if (!r.ok) throw new Error(data.detail || ("Request failed (" + r.status + ")"));
   return data;
 }
@@ -134,6 +135,7 @@ function chip(label, value, level) { return `<span class="chip ${level}">${esc(l
 
 async function loadHealth() {
   health = await api("/api/health");
+  if (health.password_protected) $("logout").style.display = "";
   const llm = health.llm_provider === "none" ? ["none (basic mode)", "warn"] : [health.llm_provider, "ok"];
   $("chips").innerHTML =
     chip("FFmpeg", health.ffmpeg ? "ok" : "missing", health.ffmpeg ? "ok" : "bad") +

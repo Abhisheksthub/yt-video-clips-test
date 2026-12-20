@@ -29,7 +29,18 @@ def _startup() -> None:
 # ------------------------------------------------------------------ auth
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    """If APP_PASSWORD is set, everything except /media/* (which Instagram must fetch) needs it."""
+    """Access control.
+
+    * ORIGIN_SECRET set (Cloudflare gateway mode): every request must carry the matching
+      X-Origin-Secret header, which only the Worker knows. Nothing else is reachable.
+    * Otherwise, if APP_PASSWORD is set, everything except /media/* (which Instagram may
+      fetch in public-URL mode) needs HTTP Basic auth.
+    """
+    if settings.origin_secret:
+        sent = request.headers.get("x-origin-secret", "")
+        if not secrets.compare_digest(sent.encode(), settings.origin_secret.encode()):
+            return Response("Forbidden", status_code=403)
+        return await call_next(request)
     if settings.app_password and not request.url.path.startswith("/media/"):
         header = request.headers.get("authorization", "")
         ok = False
@@ -85,7 +96,7 @@ def health():
         "instagram": settings.instagram_configured,
         "publish_mode": "public_url" if settings.public_base_url else "resumable_upload",
         "trends_geo": settings.trends_geo,
-        "password_protected": bool(settings.app_password),
+        "password_protected": bool(settings.app_password or settings.origin_secret),
         "max_hashtags": settings.max_hashtags,
     }
 
