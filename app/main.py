@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import downloader, instagram, jobs, pipeline, trends
+from . import downloader, instagram, jobs, pipeline, render, trends
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -67,6 +67,10 @@ class JobRequest(BaseModel):
     language: str = Field("", max_length=8)
     auto_publish: bool = False
     rights_confirmed: bool = False
+    tighten: bool = True
+    zoom: bool = True
+    progress_bar: bool = True
+    music: str = Field("", max_length=120)
 
 
 class ClipEdit(BaseModel):
@@ -98,6 +102,7 @@ def health():
         "trends_geo": settings.trends_geo,
         "password_protected": bool(settings.app_password or settings.origin_secret),
         "max_hashtags": settings.max_hashtags,
+        "music_tracks": render.list_music(),
     }
 
 

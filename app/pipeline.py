@@ -6,7 +6,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import clipper, downloader, instagram, jobs, render, transcribe, trends
+from . import clipper, downloader, editor, instagram, jobs, render, transcribe, trends
 from .config import settings
 
 logger = logging.getLogger("reelforge")
@@ -110,9 +110,12 @@ def render_one(job_id: str, clip_id: str) -> None:
         transcript = json.loads((wd / "transcript.json").read_text(encoding="utf-8"))
         words = render.clip_words(transcript["segments"], clip["start"], clip["end"])
         src = Path(job["meta"]["source_file"])
-        render.render_clip(src, wd / "clips" / f"{clip_id}.mp4", clip["start"], clip["end"],
-                           words, clip["hook"], job["options"].get("reframe", "smart"))
-        jobs.update_clip(job_id, clip_id, status="ready", video=True)
+        edit = editor.options_from_job(job["options"])
+        music = render.resolve_music(edit.music, clip_id)
+        res = render.render_clip(src, wd / "clips" / f"{clip_id}.mp4", clip["start"], clip["end"],
+                                 words, clip["hook"], job["options"].get("reframe", "smart"), edit, music)
+        jobs.update_clip(job_id, clip_id, status="ready", video=True, duration=res["duration"],
+                         edit={"shots": res["shots"], "cut_seconds": res["cuts"], "music": music.name if music else ""})
     except Exception as exc:
         logger.exception("Render failed for %s/%s", job_id, clip_id)
         jobs.update_clip(job_id, clip_id, status="error", error=str(exc)[-500:])

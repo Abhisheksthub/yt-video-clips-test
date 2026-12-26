@@ -84,7 +84,12 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
       <div><label for="reframe">Reframe to 9:16</label>
         <select id="reframe"><option value="smart">Smart (follow faces)</option><option value="fill">Centre crop</option><option value="blur">Blurred background</option></select></div>
       <div><label for="lang">Spoken language (optional)</label><input type="text" id="lang" placeholder="auto  ·  en, hi…" maxlength="8"></div>
+      <div><label for="music">Background music</label>
+        <select id="music"><option value="">None</option></select></div>
     </div>
+    <label class="check"><input type="checkbox" id="tighten" checked><span>Tighten pacing<small>Cuts silences and filler words (um, uh) for a punchier flow.</small></span></label>
+    <label class="check"><input type="checkbox" id="zoom" checked><span>Punch-in zooms<small>Alternates close-ups and wide shots so the video never feels static.</small></span></label>
+    <label class="check"><input type="checkbox" id="pbar" checked><span>Progress bar<small>A thin bar that keeps people watching to the end.</small></span></label>
     <label class="check"><input type="checkbox" id="rights"><span>I own this video or have permission to reuse it on Instagram.<small>Reposting other people's content can get your account struck. Use your own or licensed videos.</small></span></label>
     <label class="check"><input type="checkbox" id="auto"><span>Auto-post the top-scoring clip to Instagram when ready<small>Otherwise you review every clip first (recommended).</small></span></label>
     <button class="big" id="go">Generate Reels</button>
@@ -136,6 +141,10 @@ function chip(label, value, level) { return `<span class="chip ${level}">${esc(l
 async function loadHealth() {
   health = await api("/api/health");
   if (health.password_protected) $("logout").style.display = "";
+  const tracks = health.music_tracks || [];
+  $("music").innerHTML = tracks.length
+    ? '<option value="">None</option><option value="auto">Auto (pick a track)</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("")
+    : '<option value="">None (add tracks, see README)</option>';
   const llm = health.llm_provider === "none" ? ["none (basic mode)", "warn"] : [health.llm_provider, "ok"];
   $("chips").innerHTML =
     chip("FFmpeg", health.ffmpeg ? "ok" : "missing", health.ffmpeg ? "ok" : "bad") +
@@ -164,7 +173,8 @@ $("go").onclick = async () => {
       url: $("url").value.trim(), niche: $("niche").value.trim(),
       num_clips: +$("num").value, min_len: +$("minl").value, max_len: +$("maxl").value,
       reframe: $("reframe").value, language: $("lang").value.trim(),
-      auto_publish: $("auto").checked, rights_confirmed: $("rights").checked})});
+      auto_publish: $("auto").checked, rights_confirmed: $("rights").checked,
+      tighten: $("tighten").checked, zoom: $("zoom").checked, progress_bar: $("pbar").checked, music: $("music").value})});
     open(res.id);
   } catch (e) { $("formErr").textContent = e.message; }
   $("go").disabled = false;
@@ -229,7 +239,7 @@ function renderClips(job) {
     return `<div class="clip" data-clip="${c.id}">
       <div class="vid"><span class="score">🔥 ${c.score}</span>${media}</div>
       <div class="cbody">
-        <div class="why"><b>${Math.round(c.duration)}s</b> · ${esc(c.reason)}${c.trend_angle ? `<br><b>Trend angle:</b> ${esc(c.trend_angle)}` : ""}</div>
+        <div class="why"><b>${Math.round(c.duration)}s</b>${c.edit && c.edit.cut_seconds > 0.5 ? ` (${c.edit.cut_seconds.toFixed(1)}s of pauses cut)` : ""} · ${esc(c.reason)}${c.trend_angle ? `<br><b>Trend angle:</b> ${esc(c.trend_angle)}` : ""}</div>
         <div><label>On-screen hook (first 3 seconds)</label>
           <div style="display:flex;gap:6px"><input type="text" data-f="hook" value="${esc(c.hook)}" maxlength="120" ${locked ? "disabled" : ""}>
           <button class="ghost" data-act="rerender" ${locked || c.status === "rendering" ? "disabled" : ""}>Re-render</button></div></div>

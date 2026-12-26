@@ -55,6 +55,8 @@ class Settings:
         # without it is refused, so only the Worker (via the private tunnel) can use the app.
         self.origin_secret = _env("ORIGIN_SECRET")
         self.caption_font = _env("CAPTION_FONT", "Arial")
+        # Royalty-free tracks you put here can be mixed under the speech (see README "Editing").
+        self.music_dir = Path(_env("MUSIC_DIR") or (BASE_DIR / "assets" / "music"))
         self.max_hashtags = _int("MAX_HASHTAGS", 5)
         self.max_source_minutes = _int("MAX_SOURCE_MINUTES", 120)
         self.ytdlp_cookies = _env("YTDLP_COOKIES_FILE")

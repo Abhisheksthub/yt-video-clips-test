@@ -1,4 +1,4 @@
-"""FFmpeg rendering: trim -> 9:16 reframe -> animated captions + hook overlay -> H.264/AAC."""
+"""FFmpeg rendering: edit (cuts, zooms) -> 9:16 reframe -> animated captions, hook, progress bar, music -> H.264/AAC."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from . import editor
 from .config import settings
 
 W, H = 1080, 1920
@@ -23,8 +24,12 @@ def probe(path: Path) -> dict:
         raise RuntimeError(f"ffprobe failed: {proc.stderr[-300:]}")
     data = json.loads(proc.stdout)
     stream = data["streams"][0]
+    audio = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True,
+    )
     return {"width": int(stream["width"]), "height": int(stream["height"]),
-            "duration": float(data["format"]["duration"])}
+            "duration": float(data["format"]["duration"]), "has_audio": "audio" in audio.stdout}
 
 
 # --------------------------------------------------------------- words
@@ -108,7 +113,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for j, x in enumerate(chunk):
                 label = _esc(x["word"].strip(",.;:")).upper()
                 if j == i:
-                    parts.append(f"{{\\1c{YELLOW}\\fscx112\\fscy112}}{label}{{\\r}}")
+                    parts.append(f"{{\\1c{YELLOW}\\fscx82\\fscy82\\t(0,90,\\fscx112\\fscy112)}}{label}{{\\r}}")
                 else:
                     parts.append(label)
             events.append(f"Dialogue: 0,{_ts(t0)},{_ts(t1)},Cap,,0,0,0,,{' '.join(parts)}")
@@ -150,44 +155,143 @@ def face_center_x(src: Path, start: float, end: float) -> float | None:
     return statistics.median(xs) if len(xs) >= 2 else None
 
 
-def _filter_graph(mode: str, src_w: int, src_h: int, cx: float | None) -> str:
+def _reframe(mode: str, src_w: int, src_h: int, cx: float | None) -> str:
+    """Filter graph turning input [0:v] into a 1080x1920 stream labelled [vf]."""
     ar = src_w / src_h
-    tail = "subtitles=clip.ass[v]"
     if ar <= (W / H) + 0.02:  # already portrait: just scale
-        return f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},{tail}"
+        return f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}[vf]"
     if mode == "blur":
         return (
             "[0:v]split=2[a][b];"
             f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=40:6[bg];"
-            f"[b]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,{tail}"
+            f"[b]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[vf]"
         )
     crop_w = int(src_h * W / H) // 2 * 2
     center = cx if (mode == "smart" and cx is not None) else src_w / 2
     x = int(min(max(center - crop_w / 2, 0), src_w - crop_w))
-    return f"[0:v]crop={crop_w}:{src_h}:{x}:0,scale={W}:{H}:flags=lanczos,{tail}"
+    return f"[0:v]crop={crop_w}:{src_h}:{x}:0,scale={W}:{H}:flags=lanczos[vf]"
 
 
-def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict],
-                hook: str, mode: str = "smart") -> None:
+def build_graph(mode: str, info: dict, cx: float | None, shots: list[editor.Shot], clip_start: float,
+                ass_name: str, total: float, progress_bar: bool, music: bool, music_volume: float = 0.28) -> str:
+    """The full filter_complex: reframe -> per-shot trim+zoom -> concat -> captions -> progress bar; audio likewise."""
+    n = len(shots)
+    parts = [_reframe(mode, info["width"], info["height"], cx)]
+
+    # ---- video
+    if n > 1:
+        parts.append(f"[vf]split={n}" + "".join(f"[s{i}]" for i in range(n)))
+    labels = []
+    for i, sh in enumerate(shots):
+        a, b = sh.start - clip_start, sh.end - clip_start
+        zoom = ""
+        if sh.zoom > 1.001:
+            zoom = (f",scale=w=trunc({W}*{sh.zoom:.4f}/2)*2:h=trunc({H}*{sh.zoom:.4f}/2)*2:flags=bicubic,"
+                    f"crop={W}:{H}")
+        src_label = f"s{i}" if n > 1 else "vf"
+        parts.append(f"[{src_label}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS{zoom},setsar=1[v{i}]")
+        labels.append(f"[v{i}]")
+    if n > 1:
+        parts.append("".join(labels) + f"concat=n={n}:v=1:a=0[vc]")
+    else:
+        parts.append("[v0]null[vc]")
+    parts.append(f"[vc]subtitles={ass_name}[vs]")
+    if progress_bar:
+        parts.append(f"color=c=0xFF5C8A:s={W}x10:r=30:d={total:.3f}[bar]")
+        parts.append(f"[vs][bar]overlay=x='-w+w*t/{total:.3f}':y=70:shortest=1[v]")
+    else:
+        parts.append("[vs]null[v]")
+
+    # ---- audio
+    if info.get("has_audio"):
+        ranges = editor.merge_contiguous(shots)
+        m = len(ranges)
+        if m > 1:
+            parts.append(f"[0:a]asplit={m}" + "".join(f"[x{i}]" for i in range(m)))
+        alabels = []
+        for i, (rs, re_) in enumerate(ranges):
+            a, b = rs - clip_start, re_ - clip_start
+            src_label = f"x{i}" if m > 1 else "0:a"
+            fade = ""
+            if m > 1:  # tiny fades at each cut so jump cuts never click
+                dur = b - a
+                fade = f",afade=t=in:d=0.015,afade=t=out:st={max(dur - 0.015, 0):.3f}:d=0.015"
+            parts.append(f"[{src_label}]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS{fade}[a{i}]")
+            alabels.append(f"[a{i}]")
+        parts.append(("".join(alabels) + f"concat=n={m}:v=0:a=1[ac]") if m > 1 else "[a0]anull[ac]")
+        speech = "ac"
+    else:
+        speech = None
+
+    if music:
+        fade_out = max(total - 1.2, 0)
+        parts.append(f"[1:a]volume={music_volume},afade=t=in:d=1.0,afade=t=out:st={fade_out:.3f}:d=1.2,"
+                     f"atrim=duration={total:.3f}[mus]")
+        if speech:
+            # music dips automatically whenever someone is talking
+            parts.append(f"[{speech}]asplit=2[sp1][sp2]")
+            parts.append("[mus][sp1]sidechaincompress=threshold=0.03:ratio=10:attack=15:release=350[duck]")
+            parts.append("[sp2][duck]amix=inputs=2:duration=first:normalize=0[mix]")
+            parts.append("[mix]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+        else:
+            parts.append("[mus]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+    elif speech:
+        parts.append(f"[{speech}]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+    return ";".join(parts)
+
+
+def list_music() -> list[str]:
+    d = Path(settings.music_dir)
+    if not d.is_dir():
+        return []
+    return sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg", ".aac"))
+
+
+def resolve_music(choice: str, seed: str = "") -> Path | None:
+    """'' -> none, 'auto' -> a track picked by seed (stable for re-renders), else a specific file name."""
+    tracks = list_music()
+    if not choice or not tracks:
+        return None
+    if choice == "auto":
+        return Path(settings.music_dir) / tracks[sum(map(ord, seed)) % len(tracks)]
+    name = Path(choice).name  # never let a path through
+    return Path(settings.music_dir) / name if name in tracks else None
+
+
+def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict], hook: str,
+                mode: str = "smart", edit: editor.EditOptions | None = None, music_path: Path | None = None) -> dict:
+    """Render one Reel. Returns {"duration": seconds, "shots": n, "cuts": removed seconds}."""
     out.parent.mkdir(parents=True, exist_ok=True)
     info = probe(src)
-    duration = end - start
     cx = face_center_x(src, start, end) if mode == "smart" and info["width"] / info["height"] > 0.6 else None
+
+    if edit is None:  # plain cut: one shot, no zoom
+        shots = [editor.Shot(start, end, 1.0)]
+        cap_words, progress = words, False
+    else:
+        shots = editor.plan_shots(words, start, end, edit)
+        cap_words, progress = editor.remap_words(words, shots, edit.tighten), edit.progress_bar
+    total = editor.total_length(shots)
+    if edit is None:
+        cap_words = [{**w, "start": w["start"] - start, "end": w["end"] - start} for w in words]
 
     # Per-clip file name so parallel/rerenders don't collide.
     ass_name = f"{out.stem}.ass"
-    ass_path = out.parent / ass_name
-    ass_path.write_text(build_ass(words, hook, start, duration), encoding="utf-8")
-    graph = _filter_graph(mode, info["width"], info["height"], cx).replace("clip.ass", ass_name)
+    (out.parent / ass_name).write_text(build_ass(cap_words, hook, 0.0, total), encoding="utf-8")
+    graph = build_graph(mode, info, cx, shots, start, ass_name, total, progress, music_path is not None)
 
     tmp_name = f"{out.stem}.part.mp4"
-    cmd = [
-        "ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(src.resolve()), "-t", f"{duration:.3f}",
-        "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30",
-        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-movflags", "+faststart", tmp_name,
-    ]
+    cmd = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(src.resolve())]
+    if music_path is not None:
+        cmd += ["-stream_loop", "-1", "-i", str(music_path.resolve())]
+    has_audio_out = info.get("has_audio") or music_path is not None
+    cmd += ["-filter_complex", graph, "-map", "[v]"]
+    if has_audio_out:
+        cmd += ["-map", "[aout]"]
+    cmd += ["-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30"]
+    if has_audio_out:
+        cmd += ["-c:a", "aac", "-b:a", "128k", "-ar", "44100"]
+    cmd += ["-movflags", "+faststart", tmp_name]
     # cwd = clip folder so the subtitles filter gets a plain relative path (no escaping issues).
     proc = subprocess.run(cmd, cwd=str(out.parent), capture_output=True, text=True)
     if proc.returncode != 0:
@@ -196,6 +300,7 @@ def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict
 
     thumb = out.with_suffix(".jpg")
     subprocess.run(
-        ["ffmpeg", "-y", "-ss", f"{min(1.2, duration / 2):.2f}", "-i", str(out), "-frames:v", "1", "-q:v", "3", str(thumb)],
+        ["ffmpeg", "-y", "-ss", f"{min(1.2, total / 2):.2f}", "-i", str(out), "-frames:v", "1", "-q:v", "3", str(thumb)],
         capture_output=True,
     )
+    return {"duration": round(total, 2), "shots": len(shots), "cuts": round((end - start) - total, 2)}

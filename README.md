@@ -27,7 +27,7 @@ python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\a
 pip install -r requirements.txt
 cp .env.example .env                                   # then add your keys (below)
 python run.py                                          # open http://127.0.0.1:8000
-python selftest.py                                     # optional: 47 offline checks
+python selftest.py                                     # optional: 70 offline checks
 ```
 
 The coloured chips at the top of the page show what is connected.
@@ -85,10 +85,25 @@ set `GRAPH_VERSION` to the current version.
 free hashtag-trend data, so "trending" here means what's trending on Google/News in your region. You get the best results from
 strong source videos, so review every clip, edit the hook or caption, and post at times your audience is active.
 
+## Editing (what makes it more than a cut)
+
+Every Reel is edited automatically, and each part can be switched off on the form:
+
+- **Tighten pacing**: silences longer than ~0.45 s and filler words ("um", "uh") are cut out as jump cuts, with tiny audio fades so
+  nothing clicks. Captions are re-timed to the shorter video. The clip card shows how many seconds of pauses were removed.
+- **Punch-in zooms**: the shot alternates between wide and close-up (100% / 112% / 120% / 115%) at every cut and at sentence ends in
+  long stretches, the usual way talking-head Reels keep attention.
+- **Progress bar**: a thin bar near the top that fills as the video plays.
+- **Captions**: word-by-word with the active word highlighted and a small pop-in, plus the hook text over the first 3 seconds.
+- **Background music** (optional): drop royalty-free tracks into `assets/music/` (see the README there). They are mixed quietly
+  under the speech and dip automatically while someone talks. Instagram's own music library can't be used through the API.
+
+Planned, not built: stock B-roll cut-ins from a free library (needs a free Pexels key), emoji in captions, sound-effect whooshes.
+
 ## Settings that matter (`.env`)
 
 `TRENDS_GEO` (country) · `WHISPER_MODEL_SIZE` (`tiny`/`base`/`small`/`medium` for local transcription) · `MAX_HASHTAGS` ·
-`CAPTION_FONT` (an installed bold font, e.g. `Montserrat ExtraBold`) · `MAX_SOURCE_MINUTES` · `APP_PASSWORD`.
+`CAPTION_FONT` (an installed bold font, e.g. `Montserrat ExtraBold`) · `MUSIC_DIR` (default `assets/music`) · `MAX_SOURCE_MINUTES` · `APP_PASSWORD`.
 
 ## Troubleshooting
 
@@ -104,7 +119,7 @@ strong source videos, so review every clip, edit the hook or caption, and post a
 
 ```
 app/main.py        FastAPI routes + UI hosting      app/clipper.py     AI/heuristic clip picking
-app/pipeline.py    stage orchestration              app/render.py      FFmpeg + captions + reframing
+app/pipeline.py    stage orchestration              app/render.py      FFmpeg + captions + reframing      app/editor.py   jump cuts + zoom planning
 app/downloader.py  yt-dlp                           app/instagram.py   Graph API publishing
 app/transcribe.py  Whisper (local/Groq)             app/trends.py      Google Trends/News research
 app/llm.py         Gemini / Groq JSON clients       static/index.html  the website
