@@ -105,6 +105,76 @@ for mode in ("smart", "fill", "blur"):
     check(abs(info["duration"] - c["duration"]) < 0.6, f"render mode={mode}: duration {info['duration']:.1f}s")
     check(out.with_suffix(".jpg").exists(), f"render mode={mode}: thumbnail written")
 
+# ---- editing: jump cuts, zooms, progress bar, music ---------------------------------------
+from app import editor  # noqa: E402
+import cv2  # noqa: E402
+
+SCRIPT = [("so", 0), ("um", 0), ("here", 0), ("is", 0), ("the", 0), ("thing", 1.0), ("nobody", 0), ("tells", 0),
+          ("you", 0), ("about", 0), ("money.", 1.4), ("Stop", 0), ("uh", 0), ("saving", 0), ("and", 0), ("start", 0),
+          ("investing", 0), ("today.", 0.9)]
+ewords, et = [], 5.0
+for _ in range(3):
+    for tok, extra in SCRIPT:
+        ewords.append({"word": tok, "start": round(et, 2), "end": round(et + 0.32, 2)})
+        et += 0.34 + extra
+e_start, e_end = 4.5, min(et + 0.5, 88.0)
+eo = editor.EditOptions()
+shots = editor.plan_shots(ewords, e_start, e_end, eo)
+etotal = editor.total_length(shots)
+check(etotal < (e_end - e_start) - 4, f"tighten: {e_end - e_start:.1f}s -> {etotal:.1f}s of speech")
+check(all(a.end <= b.start + 0.002 for a, b in zip(shots, shots[1:])), "shots are in order and never overlap")
+check(len({round(sh.zoom, 2) for sh in shots}) > 1, f"zoom punch-ins planned ({len(shots)} shots)")
+nw = editor.remap_words(ewords, shots, True)
+check(not any(editor.is_filler(w["word"]) for w in nw) and nw[0]["start"] < 1.0, "filler words removed, captions start at 0")
+check(all(0 <= w["start"] < w["end"] <= etotal + 0.01 for w in nw), "captions fit the edited timeline")
+off = editor.plan_shots(ewords, e_start, e_end, editor.EditOptions(tighten=False, zoom=False))
+check(len(off) == 1 and abs(off[0].length - (e_end - e_start)) < 0.002 and off[0].zoom == 1.0, "edits off -> untouched single shot")
+nowords = editor.plan_shots([], 0, 30, eo)
+check(abs(editor.total_length(nowords) - 30) < 0.01 and nowords[0].start == 0, "no word timings -> nothing cut, all 30s kept")
+
+out = tmp / "edit_full" / "clip.mp4"
+res = render.render_clip(src, out, e_start, e_end, ewords, "Edited hook", "fill", eo)
+info = render.probe(out)
+check(info["width"] == 1080 and info["height"] == 1920, "edited render is 1080x1920")
+check(abs(info["duration"] - etotal) < 0.5 and abs(res["duration"] - etotal) < 0.01, f"edited length matches plan ({info['duration']:.1f}s)")
+check(info["has_audio"], "edited render keeps audio")
+cap = cv2.VideoCapture(str(out))
+cap.set(cv2.CAP_PROP_POS_MSEC, info["duration"] * 0.85 * 1000)
+ok_frame, frame = cap.read()
+cap.release()
+b, g, r = [int(v) for v in frame[75, 200]]
+check(ok_frame and abs(r - 255) < 50 and abs(g - 92) < 60 and abs(b - 138) < 60, f"progress bar visible (pixel RGB {r},{g},{b})")
+cap = cv2.VideoCapture(str(out)); cap.set(cv2.CAP_PROP_POS_MSEC, info["duration"] * 0.2 * 1000); _, early = cap.read(); cap.release()
+check(not (abs(int(early[75, 1000][2]) - 255) < 50 and abs(int(early[75, 1000][1]) - 92) < 60), "progress bar is still short early in the clip")
+
+# no progress bar / no zoom / no cuts still renders
+res2 = render.render_clip(src, tmp / "edit_off" / "clip.mp4", e_start, e_end, ewords, "h", "blur",
+                          editor.EditOptions(tighten=False, zoom=False, progress_bar=False))
+check(abs(res2["duration"] - (e_end - e_start)) < 0.01 and res2["shots"] == 1, "all edits off renders a plain 1-shot clip")
+
+# music
+mdir = tmp / "music"
+mdir.mkdir()
+subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=44100", "-t", "4", str(mdir / "track one.wav")],
+               check=True, capture_output=True)
+settings.music_dir = mdir
+check(render.list_music() == ["track one.wav"], "music folder listed")
+check(render.resolve_music("auto", "seed").name == "track one.wav" and render.resolve_music("../../etc/passwd") is None
+      and render.resolve_music("") is None, "music choice resolves safely (no path escape)")
+mp = render.resolve_music("track one.wav")
+res3 = render.render_clip(src, tmp / "edit_music" / "clip.mp4", e_start, e_end, ewords, "h", "fill", eo, mp)
+i3 = render.probe(tmp / "edit_music" / "clip.mp4")
+check(i3["has_audio"] and abs(i3["duration"] - res3["duration"]) < 0.5, "render with looping music track (4s track, longer clip)")
+
+# source with no audio at all
+silent = tmp / "silent.mp4"
+subprocess.run(["ffmpeg", "-y", "-i", str(src), "-t", "30", "-an", "-c:v", "copy", str(silent)], check=True, capture_output=True)
+render.render_clip(silent, tmp / "edit_noaudio" / "clip.mp4", 5, 25, [w for w in ewords if w["end"] < 25], "h", "fill", eo)
+check(not render.probe(tmp / "edit_noaudio" / "clip.mp4")["has_audio"], "silent source without music renders (no audio track)")
+render.render_clip(silent, tmp / "edit_noaudio_m" / "clip.mp4", 5, 25, [w for w in ewords if w["end"] < 25], "h", "fill", eo, mp)
+check(render.probe(tmp / "edit_noaudio_m" / "clip.mp4")["has_audio"], "silent source + music gets the music track")
+settings.music_dir = tmp / "no-music"
+
 # ---- trend feed parsing (sample feeds in the documented RSS shape; no network) ------------------
 TRENDS_XML = (b'<?xml version="1.0"?><rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel>'
               b'<item><title>ipl auction</title><ht:approx_traffic>200K+</ht:approx_traffic>'
@@ -139,7 +209,7 @@ pipeline.trends.topic_news = lambda q, geo, per_query=5: ["RBI keeps repo rate u
 
 with TestClient(app) as client:
     h = client.get("/api/health").json()
-    check(h["ffmpeg"] and h["llm_provider"] == "none" and not h["instagram"], "GET /api/health")
+    check(h["ffmpeg"] and h["llm_provider"] == "none" and not h["instagram"] and h["music_tracks"] == [], "GET /api/health")
     check(client.get("/").status_code == 200, "GET / serves the UI")
     body = {"url": "https://www.youtube.com/watch?v=abc123", "num_clips": 2, "min_len": 20, "max_len": 40}
     check(client.post("/api/jobs", json=body).status_code == 400, "job rejected without rights confirmation")
@@ -242,5 +312,14 @@ with TestClient(app) as client:
     check(client.get("/api/health").status_code == 401, "APP_PASSWORD blocks UI/API without login")
     check(client.get("/api/health", auth=("me", "pw123")).status_code == 200, "APP_PASSWORD accepts correct password")
     check(client.get(f"/media/{job_id}/{cid}.mp4").status_code == 200, "/media stays reachable for Instagram")
+
+    # gateway mode: ORIGIN_SECRET locks everything, including /media
+    settings.app_password, settings.origin_secret = "", "gw-secret-1"
+    check(client.get("/api/health").status_code == 403, "ORIGIN_SECRET: request without header refused")
+    check(client.get("/api/health", headers={"X-Origin-Secret": "wrong"}).status_code == 403, "ORIGIN_SECRET: wrong header refused")
+    check(client.get(f"/media/{job_id}/{cid}.mp4").status_code == 403, "ORIGIN_SECRET: /media also locked")
+    check(client.get("/api/health", headers={"X-Origin-Secret": "gw-secret-1"}).status_code == 200, "ORIGIN_SECRET: correct header accepted")
+    rng = client.get(f"/media/{job_id}/{cid}.mp4", headers={"X-Origin-Secret": "gw-secret-1", "Range": "bytes=0-99"})
+    check(rng.status_code == 206 and len(rng.content) == 100, "video Range requests work (needed for playback)")
 
 print(f"\nAll {ok_count} checks passed.")

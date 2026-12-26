@@ -3,3 +3,13 @@ data/
 __pycache__/
 *.pyc
 .venv/
+
+# Cloudflare gateway
+worker/node_modules/
+worker/.wrangler/
+node_modules/
+.dev.vars
+
+# music tracks stay on your PC
+assets/music/*
+!assets/music/README.txt

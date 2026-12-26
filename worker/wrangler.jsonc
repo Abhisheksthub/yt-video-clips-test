@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "reelforge",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": true,
+
+  // The website: ../static/index.html. The Worker runs first so the login gate protects it.
+  "assets": {
+    "directory": "../static",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+
+  // Private link to ReelForge on your PC (Cloudflare Tunnel -> Workers VPC Service).
+  // service_id of the VPC Service "reelforge-origin" (tunnel "reelforge-pc" -> 127.0.0.1:8000).
+  "vpc_services": [
+    { "binding": "ORIGIN", "service_id": "01a292d8-e407-72b2-bc40-3212042a42b5" }
+  ]
+
+  // Secrets (set once, never committed): APP_PASSWORD, SESSION_SECRET, ORIGIN_SECRET
+  //   npx wrangler secret put APP_PASSWORD   (and the other two)
+}
