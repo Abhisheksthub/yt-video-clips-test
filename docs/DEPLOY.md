@@ -63,8 +63,8 @@ the Cloudflare API, so nothing is blocked on this.
 ## Local checks
 
 ```bash
-python selftest.py                       # backend (52 checks)
-cd worker && npm install && npm test     # gateway against a real backend (21 checks)
+python selftest.py                       # backend (100 checks)
+cd worker && npm install && npm test     # gateway against a real backend (26 checks)
 ```
 
 ## Troubleshooting
