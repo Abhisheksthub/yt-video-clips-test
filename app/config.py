@@ -59,8 +59,18 @@ class Settings:
         self.music_dir = Path(_env("MUSIC_DIR") or (BASE_DIR / "assets" / "music"))
         self.max_hashtags = _int("MAX_HASHTAGS", 5)
         self.max_source_minutes = _int("MAX_SOURCE_MINUTES", 120)
-        self.ytdlp_cookies = _env("YTDLP_COOKIES_FILE")
+        # Local / direct-to-backend uploads. The Cloudflare Worker gateway has a
+        # lower plan-based request-body limit (100 MB on Free/Pro) and enforces it.
+        self.max_upload_mb = _int("MAX_UPLOAD_MB", 2048)
+        self.gateway_upload_mb = _int("GATEWAY_UPLOAD_MB", 100)
+        self.ytdlp_cookies = _env("YTDLP_COOKIES_FILE") or _env("YTDLP_COOKIES")
+        # Browser name for yt-dlp --cookies-from-browser, e.g. chrome, safari, firefox, brave.
+        self.ytdlp_cookies_from_browser = _env("YTDLP_COOKIES_FROM_BROWSER")
         self.ytdlp_proxy = _env("YTDLP_PROXY")
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return max(1, self.max_upload_mb) * 1024 * 1024
 
     # Resolved providers ---------------------------------------------------
     @property

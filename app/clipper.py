@@ -78,7 +78,9 @@ def _user_prompt(window, meta, trends, news, opts, ask) -> str:
         f"CREATOR NICHE / KEYWORDS: {opts.get('niche') or '(not given)'}\n"
         f"AUDIENCE REGION: {settings.trends_geo}\n"
         f"TRENDING SEARCHES NOW: {_fmt_trends(trends)}\n"
-        f"RELATED NEWS HEADLINES: {'; '.join(news) if news else '(none)'}\n\n"
+        f"RELATED NEWS HEADLINES: {'; '.join(news) if news else '(none)'}\n"
+        f"USER EDIT / STYLE INSTRUCTIONS: {(opts.get('style_prompt') or '').strip() or '(none)'}\n"
+        f"Follow those instructions for pacing, hook style, tone and caption vibe. Never invent facts.\n\n"
         f"LIMITS: each clip {opts['min_len']}-{opts['max_len']} seconds. Return up to {ask} best clips. "
         f"Max {settings.max_hashtags} hashtags per clip.\n\n"
         f"TRANSCRIPT (each line starts with its start time in seconds):\n{_lines(window)}"
@@ -262,3 +264,101 @@ def select_clips(transcript: dict, meta: dict, trends: list[dict], news: list[st
         log("LLM returned no usable clips - falling back to heuristics.")
         return heuristic_clips(segments, meta, opts)
     return clips[:n]
+
+
+FULL_SYSTEM = """You package a complete talking video as one Instagram Reel.
+Write an on-screen hook, caption and hashtags that match the transcript and any user style instructions.
+Never invent facts. Match the speaker's language/register.
+
+Return ONLY JSON:
+{"hook":"...","title":"...","caption":"...","hashtags":["#tag"],"reason":"...","trend_angle":"...","score":70}
+
+- hook: max 10 words, curiosity-driven, plain and punchy, for the first 3 seconds.
+- caption: 1-3 short lines, front-load the hook, end with a question or call to action. No hashtags inside the caption.
+- hashtags: a mix of broad and niche tags.
+- score: 0-100 honest estimate of viral potential.
+"""
+
+
+def _full_user_prompt(transcript: dict, meta: dict, trends: list[dict], news: list[str], opts: dict) -> str:
+    return (
+        f"VIDEO TITLE: {meta.get('title', '')}\n"
+        f"CREATOR NICHE / KEYWORDS: {opts.get('niche') or '(not given)'}\n"
+        f"AUDIENCE REGION: {settings.trends_geo}\n"
+        f"TRENDING SEARCHES NOW: {_fmt_trends(trends)}\n"
+        f"RELATED NEWS HEADLINES: {'; '.join(news) if news else '(none)'}\n"
+        f"USER EDIT / STYLE INSTRUCTIONS: {(opts.get('style_prompt') or '').strip() or '(none)'}\n"
+        f"Max {settings.max_hashtags} hashtags.\n\n"
+        f"TRANSCRIPT:\n{_lines(transcript.get('segments') or [])}"
+    )
+
+
+def heuristic_full_copy(transcript: dict, meta: dict, opts: dict) -> dict:
+    segments = transcript.get("segments") or []
+    text = " ".join(s.get("text", "") for s in segments).strip()
+    first = (segments[0]["text"] if segments else meta.get("title") or "Watch this").strip()
+    sentences = re.split(r"(?<=[.!?])\s+", text) if text else [first]
+    freq = Counter(w for w in re.findall(r"[a-zA-Z]{5,}", text.lower()) if w not in STOPWORDS)
+    tags = [t.replace(" ", "") for t in meta.get("tags", [])[:3]] + [w for w, _ in freq.most_common(4)]
+    hook = (opts.get("hook") or "").strip() or _trim_words(re.sub(r"[.!,;:]+$", "", first), 10)
+    caption = (opts.get("caption") or "").strip() or (
+        (" ".join(sentences[:2])[:220] + "\n\nSave this and share it with someone who needs it.") if sentences else ""
+    )
+    hashtags = opts.get("hashtags") or _clean_tags(tags, settings.max_hashtags)
+    if isinstance(hashtags, str):
+        hashtags = _clean_tags(hashtags.split(), settings.max_hashtags)
+    return {
+        "hook": _trim_words(hook, 12),
+        "title": str(meta.get("title") or "")[:120],
+        "caption": caption[:1500],
+        "hashtags": _clean_tags(hashtags, settings.max_hashtags),
+        "reason": "Full-video Reel edit.",
+        "trend_angle": "",
+        "score": 70,
+        "source": "heuristic",
+    }
+
+
+def write_full_copy(transcript: dict, meta: dict, trends: list[dict], news: list[str], opts: dict,
+                    log: Callable[[str], None] = print) -> dict:
+    """Hook / caption / hashtags for a single full-length Reel. User-provided fields win."""
+    base = heuristic_full_copy(transcript, meta, opts)
+    provider = settings.llm_provider
+    if provider != "none":
+        try:
+            log(f"Asking {provider} to write the Reel hook and caption…")
+            raw = llm.complete_json(FULL_SYSTEM, _full_user_prompt(transcript, meta, trends, news, opts), provider)
+            if isinstance(raw, dict):
+                if raw.get("hook"):
+                    base["hook"] = _trim_words(raw["hook"], 12)
+                if raw.get("caption"):
+                    base["caption"] = str(raw["caption"]).strip()[:1500]
+                if raw.get("hashtags"):
+                    base["hashtags"] = _clean_tags(raw.get("hashtags"), settings.max_hashtags)
+                if raw.get("title"):
+                    base["title"] = str(raw["title"])[:120]
+                if raw.get("reason"):
+                    base["reason"] = str(raw["reason"])[:300]
+                if raw.get("trend_angle"):
+                    base["trend_angle"] = str(raw["trend_angle"])[:200]
+                try:
+                    base["score"] = int(max(0, min(100, float(raw.get("score", 70) or 70))))
+                except (TypeError, ValueError):
+                    pass
+                base["source"] = provider
+        except Exception as exc:
+            log(f"LLM copy failed ({exc}); using a simple hook and caption.")
+
+    if (opts.get("hook") or "").strip():
+        base["hook"] = _trim_words(opts["hook"].strip(), 12)
+    if (opts.get("caption") or "").strip():
+        base["caption"] = str(opts["caption"]).strip()[:1500]
+    if opts.get("hashtags"):
+        tags = opts["hashtags"]
+        if isinstance(tags, str):
+            tags = tags.split()
+        base["hashtags"] = _clean_tags(tags, settings.max_hashtags)
+    if not opts.get("hook_overlay", True) and not (opts.get("hook") or "").strip():
+        # Keep the written hook for Instagram packaging even if the overlay is off.
+        pass
+    return base

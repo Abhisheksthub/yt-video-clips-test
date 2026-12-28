@@ -35,15 +35,17 @@ def _write(job: dict) -> None:
     tmp.replace(path)
 
 
-def create_job(url: str, options: dict) -> dict:
+def create_job(url: str, options: dict, source: str = "youtube", filename: str = "") -> dict:
     job_id = new_id()
     now = time.time()
     job = {
         "id": job_id,
         "url": url,
+        "source": source,  # youtube | upload
+        "filename": filename,
         "options": options,
         "status": "queued",  # queued | running | review | error
-        "stage": "download",
+        "stage": "upload" if source == "upload" else "download",
         "progress": 0,
         "message": "Queued",
         "meta": {},
@@ -74,7 +76,9 @@ def list_jobs() -> list[dict]:
             {
                 "id": j["id"],
                 "url": j["url"],
-                "title": j.get("meta", {}).get("title", ""),
+                "source": j.get("source", "youtube"),
+                "filename": j.get("filename", ""),
+                "title": j.get("meta", {}).get("title", "") or j.get("filename", ""),
                 "status": j["status"],
                 "clips": len(j["clips"]),
                 "created": j["created"],
@@ -127,7 +131,7 @@ def load_all() -> None:
                 continue
             if job.get("status") in ("queued", "running"):
                 job["status"] = "error"
-                job["error"] = "Interrupted by a server restart. Submit the link again."
+                job["error"] = "Interrupted by a server restart. Submit the video again."
             for clip in job.get("clips", []):
                 if clip.get("status") == "rendering":
                     clip["status"] = "error"

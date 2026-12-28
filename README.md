@@ -1,11 +1,12 @@
-# ReelForge: YouTube link → viral Reels → Instagram
+# ReelForge: YouTube link or raw video → viral Reels → Instagram
 
-Paste a YouTube link. ReelForge downloads it, transcribes it, researches what's trending, has an AI pick the
-best moments and write hooks, captions and hashtags, renders 9:16 Reels with animated captions, and posts them to
-Instagram. Everything runs on your own machine using free tools.
+Paste a YouTube link **or upload a raw video**. ReelForge transcribes it, researches what's trending, has an AI pick the
+best moments (or edits the whole file as one Reel) and write hooks, captions and hashtags, renders 9:16 Reels with
+animated captions, and posts them to Instagram. Everything runs on your own machine using free tools.
 
 ```
-YouTube URL ─► yt-dlp ─► Whisper (local or Groq) ─► trend research ─► Gemini/Groq picks clips
+YouTube URL ─► yt-dlp ─┐
+Raw video upload ──────┴─► Whisper (local or Groq) ─► trend research ─► Gemini/Groq picks clips
           ─► FFmpeg (trim · 9:16 reframe · karaoke captions · hook overlay) ─► review in browser ─► Instagram Graph API
 ```
 
@@ -27,7 +28,7 @@ python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\a
 pip install -r requirements.txt
 cp .env.example .env                                   # then add your keys (below)
 python run.py                                          # open http://127.0.0.1:8000
-python selftest.py                                     # optional: 70 offline checks
+python selftest.py                                     # optional: offline checks
 ```
 
 The coloured chips at the top of the page show what is connected.
@@ -85,9 +86,25 @@ set `GRAPH_VERSION` to the current version.
 free hashtag-trend data, so "trending" here means what's trending on Google/News in your region. You get the best results from
 strong source videos, so review every clip, edit the hook or caption, and post at times your audience is active.
 
+## Raw video uploads
+
+Switch the form to **Upload Raw Video** and drop an `.mp4`, `.mov`, `.mkv`, `.webm` or `.m4v` file. Two modes:
+
+- **Full Reel Edit** — the whole video (optional trim start/end) becomes one 9:16 Reel: jump cuts, punch-in zooms,
+  karaoke captions, optional 3-second hook, progress bar, optional ducked music, loudness normalisation. Hook, caption
+  and hashtags can be typed in or left for the AI.
+- **Highlight Clips** — the same AI clip-selection pipeline used for YouTube, producing 1–8 highlight Reels.
+
+The upload endpoint streams the file to `data/jobs/<id>/` in 1 MiB chunks so large videos are never loaded entirely
+into memory. Direct-to-app uploads honour `MAX_UPLOAD_MB` (default 2048). Through the Cloudflare Worker gateway the
+plan request-body limit applies (100 MB on Free/Pro); see [docs/DEPLOY.md](docs/DEPLOY.md).
+
+An optional **Edit instructions / style prompt** is fed into the AI hook, caption and clip-selection prompts. Clear
+requests such as “no zooms”, “snappy pacing” or “blurred background” also flip the matching editing controls.
+
 ## Editing (what makes it more than a cut)
 
-Every Reel is edited automatically, and each part can be switched off on the form:
+Every Reel is edited automatically, and each part can be switched off on the form (and again on each clip before a re-render):
 
 - **Tighten pacing**: silences longer than ~0.45 s and filler words ("um", "uh") are cut out as jump cuts, with tiny audio fades so
   nothing clicks. Captions are re-timed to the shorter video. The clip card shows how many seconds of pauses were removed.
@@ -95,7 +112,8 @@ Every Reel is edited automatically, and each part can be switched off on the for
   long stretches, the usual way talking-head Reels keep attention.
 - **Progress bar**: a thin bar near the top that fills as the video plays.
 - **Captions**: word-by-word with the active word highlighted and a small pop-in, plus the hook text over the first 3 seconds.
-- **Background music** (optional): drop royalty-free tracks into `assets/music/` (see the README there). They are mixed quietly
+- **Background music** (optional): five original royalty-free beds ship in `assets/music/`. Preview a track in the browser,
+  pick Auto, or upload your own `.mp3` / `.wav` / `.m4a` / `.aac` / `.ogg` with **+ Upload music**. Tracks are mixed quietly
   under the speech and dip automatically while someone talks. Instagram's own music library can't be used through the API.
 
 Planned, not built: stock B-roll cut-ins from a free library (needs a free Pexels key), emoji in captions, sound-effect whooshes.
@@ -103,12 +121,16 @@ Planned, not built: stock B-roll cut-ins from a free library (needs a free Pexel
 ## Settings that matter (`.env`)
 
 `TRENDS_GEO` (country) · `WHISPER_MODEL_SIZE` (`tiny`/`base`/`small`/`medium` for local transcription) · `MAX_HASHTAGS` ·
-`CAPTION_FONT` (an installed bold font, e.g. `Montserrat ExtraBold`) · `MUSIC_DIR` (default `assets/music`) · `MAX_SOURCE_MINUTES` · `APP_PASSWORD`.
+`CAPTION_FONT` (an installed bold font, e.g. `Montserrat ExtraBold`) · `MUSIC_DIR` (default `assets/music`) · `MAX_SOURCE_MINUTES` ·
+`MAX_UPLOAD_MB` · `APP_PASSWORD`.
 
 ## Troubleshooting
 
-- **YouTube download fails / "confirm you're not a bot"**: update (`pip install -U yt-dlp`), export a `cookies.txt` from your
-  browser and set `YTDLP_COOKIES_FILE`, and see yt-dlp's docs about its JavaScript runtime requirement.- **First local transcription is slow**: it downloads the Whisper model once. Use `WHISPER_MODEL_SIZE=tiny`, or add a Groq key.
+- **YouTube download fails / HTTP 403 / "confirm you're not a bot"**: update (`pip install -U "yt-dlp[default]"`), install
+  [Deno](https://deno.com) so yt-dlp can solve YouTube's JavaScript challenges, then retry. If YouTube still blocks anonymous
+  downloads from your IP, set `YTDLP_COOKIES_FROM_BROWSER=chrome` (or `safari`, `firefox`, `brave`) in `.env` and restart, or
+  export a `cookies.txt` and set `YTDLP_COOKIES_FILE`. You can also skip YouTube and use the **Upload Raw Video** tab.
+- **First local transcription is slow**: it downloads the Whisper model once. Use `WHISPER_MODEL_SIZE=tiny`, or add a Groq key.
 - **Gemini/Groq 429 errors**: free-tier rate limits. The app retries; for long videos wait a minute and retry.
 - **Smart reframe just centre-crops**: that happens when no face is found or OpenCV 5.x is installed (it lacks the face data file).
   Use `opencv-python-headless<5` as pinned in `requirements.txt`.
@@ -121,6 +143,7 @@ Planned, not built: stock B-roll cut-ins from a free library (needs a free Pexel
 app/main.py        FastAPI routes + UI hosting      app/clipper.py     AI/heuristic clip picking
 app/pipeline.py    stage orchestration              app/render.py      FFmpeg + captions + reframing      app/editor.py   jump cuts + zoom planning
 app/downloader.py  yt-dlp                           app/instagram.py   Graph API publishing
+app/upload.py      streamed raw-video uploads       app/style.py       style-prompt parameter overrides
 app/transcribe.py  Whisper (local/Groq)             app/trends.py      Google Trends/News research
 app/llm.py         Gemini / Groq JSON clients       static/index.html  the website
 ```

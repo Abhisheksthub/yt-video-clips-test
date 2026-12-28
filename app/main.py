@@ -8,17 +8,18 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import downloader, instagram, jobs, pipeline, render, trends
+from . import downloader, instagram, jobs, pipeline, render, style, trends, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
 _job_pool = ThreadPoolExecutor(max_workers=1)  # one heavy job at a time
 _pub_pool = ThreadPoolExecutor(max_workers=2)
 ID_RE = re.compile(r"^[0-9a-f]{12}$")
+HEX_COLOR = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 
 
 @app.on_event("startup")
@@ -57,26 +58,94 @@ async def basic_auth(request: Request, call_next):
 
 
 # ---------------------------------------------------------------- models
-class JobRequest(BaseModel):
+class EditControls(BaseModel):
+    reframe: Literal["smart", "fill", "blur"] = "smart"
+    tighten: bool = True
+    zoom: bool = True
+    progress_bar: bool = True
+    music: str = Field("", max_length=120)
+    silence_gap: float = Field(0.45, ge=0.15, le=2.0)
+    captions: bool = True
+    caption_color: str = Field("#FFD600", max_length=7)
+    caption_size: int = Field(80, ge=40, le=140)
+    caption_margin_v: int = Field(430, ge=120, le=900)
+    hook_overlay: bool = True
+    music_volume: float = Field(0.28, ge=0.0, le=1.0)
+    style_prompt: str = Field("", max_length=1000)
+
+
+class JobRequest(EditControls):
     url: str
     niche: str = Field("", max_length=300)
     num_clips: int = Field(3, ge=1, le=8)
     min_len: int = Field(20, ge=8, le=90)
     max_len: int = Field(60, ge=15, le=180)
-    reframe: Literal["smart", "fill", "blur"] = "smart"
     language: str = Field("", max_length=8)
     auto_publish: bool = False
     rights_confirmed: bool = False
-    tighten: bool = True
-    zoom: bool = True
-    progress_bar: bool = True
-    music: str = Field("", max_length=120)
+    edit_mode: Literal["highlights", "full"] = "highlights"
 
 
 class ClipEdit(BaseModel):
     caption: str | None = Field(None, max_length=2200)
     hashtags: list[str] | None = None
     hook: str | None = Field(None, max_length=120)
+    reframe: Literal["smart", "fill", "blur"] | None = None
+    tighten: bool | None = None
+    zoom: bool | None = None
+    progress_bar: bool | None = None
+    music: str | None = Field(None, max_length=120)
+    silence_gap: float | None = Field(None, ge=0.15, le=2.0)
+    captions: bool | None = None
+    caption_color: str | None = Field(None, max_length=7)
+    caption_size: int | None = Field(None, ge=40, le=140)
+    caption_margin_v: int | None = Field(None, ge=120, le=900)
+    hook_overlay: bool | None = None
+    music_volume: float | None = Field(None, ge=0.0, le=1.0)
+
+
+def _norm_color(value: str) -> str:
+    value = (value or "").strip()
+    if not HEX_COLOR.match(value):
+        return "#FFD600"
+    return value if value.startswith("#") else f"#{value}"
+
+
+def _options_from_request(req: JobRequest) -> dict:
+    opts = req.model_dump(exclude={"url", "rights_confirmed"})
+    opts["caption_color"] = _norm_color(opts.get("caption_color", "#FFD600"))
+    return style.apply_style_overrides(opts, opts.get("style_prompt", ""))
+
+
+def _form_bool(value: str | bool | None, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _form_float(value, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _form_int(value, default: int) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_hashtags(raw: str) -> list[str]:
+    tags = []
+    for t in (raw or "").replace(",", " ").split():
+        t = re.sub(r"[^\w]", "", t, flags=re.UNICODE)
+        if t and ("#" + t) not in tags:
+            tags.append("#" + t)
+    return tags[: settings.max_hashtags]
 
 
 # ---------------------------------------------------------------- routes
@@ -103,12 +172,80 @@ def health():
         "password_protected": bool(settings.app_password or settings.origin_secret),
         "max_hashtags": settings.max_hashtags,
         "music_tracks": render.list_music(),
+        "max_upload_mb": settings.max_upload_mb,
+        "gateway_upload_mb": settings.gateway_upload_mb,
+        "upload_extensions": sorted(upload.ALLOWED_EXTS),
     }
 
 
 @app.get("/api/trends")
 def get_trends():
     return {"geo": settings.trends_geo, "trends": trends.get_trends(settings.trends_geo)}
+
+
+def _safe_music_name(filename: str) -> str:
+    name = Path(filename or "").name
+    ext = Path(name).suffix.lower()
+    if ext not in render.MUSIC_EXTS:
+        allowed = ", ".join(sorted(render.MUSIC_EXTS))
+        raise HTTPException(400, f"Unsupported music type. Upload one of: {allowed}.")
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(name).stem).strip("-._") or "track"
+    return f"{stem[:80]}{ext}"
+
+
+def _unique_music_path(filename: str) -> Path:
+    folder = Path(settings.music_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / filename
+    if not dest.exists():
+        return dest
+    stem, ext = dest.stem, dest.suffix
+    for i in range(2, 1000):
+        candidate = folder / f"{stem}-{i}{ext}"
+        if not candidate.exists():
+            return candidate
+    raise HTTPException(400, "Could not find a free filename for that track.")
+
+
+@app.get("/api/music")
+def list_music_tracks():
+    return {"tracks": render.list_music()}
+
+
+@app.get("/api/music/{name}")
+def preview_music(name: str):
+    path = render.music_file(name)
+    if not path:
+        raise HTTPException(404, "Track not found")
+    return FileResponse(path, media_type=render.MUSIC_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+
+
+@app.post("/api/music/upload")
+async def upload_music(file: UploadFile = File(...)):
+    filename = _safe_music_name(file.filename or "track.mp3")
+    dest = _unique_music_path(filename)
+    max_bytes = 25 * 1024 * 1024
+    written = 0
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    try:
+        with tmp.open("wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise HTTPException(413, "Music files must be 25 MB or smaller.")
+                out.write(chunk)
+        if written == 0:
+            raise HTTPException(400, "The uploaded music file is empty.")
+        tmp.replace(dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+    return {"name": dest.name, "tracks": render.list_music()}
 
 
 @app.post("/api/instagram/test")
@@ -128,9 +265,123 @@ def create_job(req: JobRequest):
         raise HTTPException(400, "Please paste a valid YouTube link (youtube.com or youtu.be).")
     if req.min_len >= req.max_len:
         raise HTTPException(400, "Minimum clip length must be smaller than maximum.")
-    opts = req.model_dump(exclude={"url", "rights_confirmed"})
-    job = jobs.create_job(url, opts)
+    opts = _options_from_request(req)
+    opts["edit_mode"] = "highlights"  # YouTube jobs keep the existing highlight-clip flow
+    job = jobs.create_job(url, opts, source="youtube")
     _job_pool.submit(pipeline.run_job, job["id"])
+    return {"id": job["id"]}
+
+
+@app.post("/api/jobs/upload")
+async def upload_job(
+    request: Request,
+    file: UploadFile = File(...),
+    niche: str = Form(""),
+    num_clips: int = Form(3),
+    min_len: int = Form(20),
+    max_len: int = Form(60),
+    reframe: str = Form("smart"),
+    language: str = Form(""),
+    auto_publish: str = Form("false"),
+    rights_confirmed: str = Form("false"),
+    tighten: str = Form("true"),
+    zoom: str = Form("true"),
+    progress_bar: str = Form("true"),
+    music: str = Form(""),
+    silence_gap: str = Form("0.45"),
+    captions: str = Form("true"),
+    caption_color: str = Form("#FFD600"),
+    caption_size: str = Form("80"),
+    caption_margin_v: str = Form("430"),
+    hook_overlay: str = Form("true"),
+    music_volume: str = Form("0.28"),
+    style_prompt: str = Form(""),
+    edit_mode: str = Form("highlights"),
+    trim_start: str = Form("0"),
+    trim_end: str = Form("0"),
+    hook: str = Form(""),
+    caption: str = Form(""),
+    hashtags: str = Form(""),
+):
+    """Stream a raw video into a new job folder and start the existing pipeline."""
+    if not _form_bool(rights_confirmed, False):
+        raise HTTPException(400, "Please confirm you own this video or have permission to reuse it.")
+    if edit_mode not in ("highlights", "full"):
+        raise HTTPException(400, "edit_mode must be 'highlights' or 'full'.")
+    if reframe not in ("smart", "fill", "blur"):
+        raise HTTPException(400, "reframe must be smart, fill or blur.")
+    num_clips = max(1, min(8, _form_int(num_clips, 3)))
+    min_len = max(8, min(90, _form_int(min_len, 20)))
+    max_len = max(15, min(180, _form_int(max_len, 60)))
+    if edit_mode == "highlights" and min_len >= max_len:
+        raise HTTPException(400, "Minimum clip length must be smaller than maximum.")
+
+    filename = Path(file.filename or "video.mp4").name
+    ext = upload.extension_of(filename)
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            # Multipart overhead is small; reject obviously oversized bodies before reading.
+            if int(content_length) > settings.max_upload_bytes + 2 * 1024 * 1024:
+                raise HTTPException(
+                    413,
+                    f"This video is larger than the {settings.max_upload_mb} MB upload limit.",
+                )
+        except ValueError:
+            pass
+
+    opts = {
+        "niche": (niche or "")[:300],
+        "num_clips": num_clips,
+        "min_len": min_len,
+        "max_len": max_len,
+        "reframe": reframe,
+        "language": (language or "")[:8],
+        "auto_publish": _form_bool(auto_publish, False),
+        "tighten": _form_bool(tighten, True),
+        "zoom": _form_bool(zoom, True),
+        "progress_bar": _form_bool(progress_bar, True),
+        "music": (music or "")[:120],
+        "silence_gap": max(0.15, min(2.0, _form_float(silence_gap, 0.45))),
+        "captions": _form_bool(captions, True),
+        "caption_color": _norm_color(caption_color),
+        "caption_size": max(40, min(140, _form_int(caption_size, 80))),
+        "caption_margin_v": max(120, min(900, _form_int(caption_margin_v, 430))),
+        "hook_overlay": _form_bool(hook_overlay, True),
+        "music_volume": max(0.0, min(1.0, _form_float(music_volume, 0.28))),
+        "style_prompt": (style_prompt or "")[:1000],
+        "edit_mode": edit_mode,
+        "trim_start": max(0.0, _form_float(trim_start, 0.0)),
+        "trim_end": max(0.0, _form_float(trim_end, 0.0)),
+        "hook": (hook or "")[:120],
+        "caption": (caption or "")[:2200],
+        "hashtags": _parse_hashtags(hashtags),
+    }
+    opts = style.apply_style_overrides(opts, opts["style_prompt"])
+
+    job = jobs.create_job("", opts, source="upload", filename=filename)
+    dest = jobs.job_dir(job["id"]) / f"source{ext}"
+    try:
+        jobs.update(job["id"], status="running", stage="upload", progress=1, message="Receiving video…")
+        written = await upload.stream_to_disk(file, dest, settings.max_upload_bytes)
+        jobs.log(job["id"], f"Saved upload {filename} ({written / (1024 * 1024):.1f} MB)")
+        info = render.probe(dest)
+        if info["duration"] > settings.max_source_minutes * 60:
+            raise HTTPException(
+                400,
+                f"Video is {int(info['duration'] // 60)} min long; the limit is {settings.max_source_minutes} min.",
+            )
+    except HTTPException as exc:
+        jobs.update(job["id"], status="error", error=str(exc.detail), message="Upload failed")
+        dest.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        jobs.update(job["id"], status="error", error=str(exc)[:800], message="Upload failed")
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, f"Could not read that video file: {exc}") from exc
+
+    jobs.update(job["id"], status="queued", stage="upload", progress=2, message="Queued")
+    _job_pool.submit(pipeline.run_job, job["id"], str(dest))
     return {"id": job["id"]}
 
 
@@ -158,9 +409,7 @@ def _clip_or_404(job_id: str, clip_id: str):
     return job, clip
 
 
-@app.patch("/api/jobs/{job_id}/clips/{clip_id}")
-def edit_clip(job_id: str, clip_id: str, edit: ClipEdit):
-    _clip_or_404(job_id, clip_id)
+def _apply_clip_text(job_id: str, clip_id: str, edit: ClipEdit) -> None:
     fields = {}
     if edit.caption is not None:
         fields["caption"] = edit.caption
@@ -173,6 +422,34 @@ def edit_clip(job_id: str, clip_id: str, edit: ClipEdit):
         fields["hashtags"] = tags[: settings.max_hashtags]
     if fields:
         jobs.update_clip(job_id, clip_id, **fields)
+
+
+def _merge_edit_options(clip: dict, edit: ClipEdit) -> dict:
+    current = dict(clip.get("edit_options") or {})
+    mapping = {
+        "reframe": edit.reframe,
+        "tighten": edit.tighten,
+        "zoom": edit.zoom,
+        "progress_bar": edit.progress_bar,
+        "music": edit.music,
+        "silence_gap": edit.silence_gap,
+        "captions": edit.captions,
+        "caption_color": _norm_color(edit.caption_color) if edit.caption_color is not None else None,
+        "caption_size": edit.caption_size,
+        "caption_margin_v": edit.caption_margin_v,
+        "hook_overlay": edit.hook_overlay,
+        "music_volume": edit.music_volume,
+    }
+    for key, value in mapping.items():
+        if value is not None:
+            current[key] = value
+    return current
+
+
+@app.patch("/api/jobs/{job_id}/clips/{clip_id}")
+def edit_clip(job_id: str, clip_id: str, edit: ClipEdit):
+    _clip_or_404(job_id, clip_id)
+    _apply_clip_text(job_id, clip_id, edit)
     return {"ok": True}
 
 
@@ -183,9 +460,10 @@ def rerender_clip(job_id: str, clip_id: str, edit: ClipEdit):
         raise HTTPException(409, "Already rendering")
     if (clip.get("publish") or {}).get("status") in ("publishing", "published"):
         raise HTTPException(409, "This clip was already sent to Instagram")
+    _apply_clip_text(job_id, clip_id, edit)
     if edit.hook is not None:
         jobs.update_clip(job_id, clip_id, hook=edit.hook.strip())
-    jobs.update_clip(job_id, clip_id, status="rendering")
+    jobs.update_clip(job_id, clip_id, edit_options=_merge_edit_options(clip, edit), status="rendering")
     _job_pool.submit(pipeline.render_one, job_id, clip_id)
     return {"ok": True}
 

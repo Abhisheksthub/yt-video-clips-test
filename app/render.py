@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import statistics
 import subprocess
 import textwrap
@@ -12,6 +13,16 @@ from .config import settings
 
 W, H = 1080, 1920
 YELLOW = "&H0000D6FF&"  # ASS colours are BGR
+_HEX_COLOR = re.compile(r"^#?([0-9A-Fa-f]{6})$")
+
+
+def hex_to_ass(color: str, fallback: str = YELLOW) -> str:
+    """Convert #RRGGBB to an ASS &HAABBGGRR colour."""
+    m = _HEX_COLOR.match((color or "").strip())
+    if not m:
+        return fallback
+    rr, gg, bb = m.group(1)[0:2], m.group(1)[2:4], m.group(1)[4:6]
+    return f"&H00{bb}{gg}{rr}&".upper()
 
 
 def probe(path: Path) -> dict:
@@ -64,8 +75,13 @@ def _esc(text: str) -> str:
     return text.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def build_ass(words: list[dict], hook: str, clip_start: float, duration: float) -> str:
+def build_ass(words: list[dict], hook: str, clip_start: float, duration: float, *,
+              captions: bool = True, caption_color: str = "#FFD600", caption_size: int = 80,
+              caption_margin_v: int = 430, hook_overlay: bool = True) -> str:
     font = settings.caption_font
+    highlight = hex_to_ass(caption_color)
+    size = int(max(40, min(140, caption_size or 80)))
+    margin_v = int(max(120, min(900, caption_margin_v or 430)))
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -75,16 +91,19 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,{font},80,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,2,70,70,430,1
-Style: Hook,{font},70,&H00000000,&H000000FF,{YELLOW[:-1]},&H00000000,-1,0,0,0,100,100,0,0,3,22,0,8,70,70,250,1
+Style: Cap,{font},{size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,2,70,70,{margin_v},1
+Style: Hook,{font},70,&H00000000,&H000000FF,{highlight[:-1]},&H00000000,-1,0,0,0,100,100,0,0,3,22,0,8,70,70,250,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     events: list[str] = []
-    if hook.strip():
+    if hook_overlay and hook.strip():
         wrapped = "\\N".join(textwrap.wrap(_esc(hook.strip()).upper(), width=18)[:4])
         events.append(f"Dialogue: 1,{_ts(0)},{_ts(min(3.4, duration))},Hook,,0,0,0,,{{\\fad(150,300)}}{wrapped}")
+
+    if not captions:
+        return head + "\n".join(events) + "\n"
 
     # Group words into short on-screen chunks that always fit the width (<=15 letters, <=3 words).
     def _len(x: dict) -> int:
@@ -113,7 +132,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for j, x in enumerate(chunk):
                 label = _esc(x["word"].strip(",.;:")).upper()
                 if j == i:
-                    parts.append(f"{{\\1c{YELLOW}\\fscx82\\fscy82\\t(0,90,\\fscx112\\fscy112)}}{label}{{\\r}}")
+                    parts.append(f"{{\\1c{highlight}\\fscx82\\fscy82\\t(0,90,\\fscx112\\fscy112)}}{label}{{\\r}}")
                 else:
                     parts.append(label)
             events.append(f"Dialogue: 0,{_ts(t0)},{_ts(t1)},Cap,,0,0,0,,{' '.join(parts)}")
@@ -240,11 +259,30 @@ def build_graph(mode: str, info: dict, cx: float | None, shots: list[editor.Shot
     return ";".join(parts)
 
 
+MUSIC_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".aac"}
+MUSIC_TYPES = {
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".aac": "audio/aac",
+}
+
+
 def list_music() -> list[str]:
     d = Path(settings.music_dir)
     if not d.is_dir():
         return []
-    return sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg", ".aac"))
+    return sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in MUSIC_EXTS)
+
+
+def music_file(name: str) -> Path | None:
+    """Return a track path only if it is a real file inside the music folder."""
+    safe = Path(name or "").name
+    if not safe or safe not in list_music():
+        return None
+    path = Path(settings.music_dir) / safe
+    return path if path.is_file() else None
 
 
 def resolve_music(choice: str, seed: str = "") -> Path | None:
@@ -275,10 +313,22 @@ def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict
     if edit is None:
         cap_words = [{**w, "start": w["start"] - start, "end": w["end"] - start} for w in words]
 
+    captions = True if edit is None else edit.captions
+    hook_overlay = True if edit is None else edit.hook_overlay
+    caption_color = "#FFD600" if edit is None else edit.caption_color
+    caption_size = 80 if edit is None else edit.caption_size
+    caption_margin_v = 430 if edit is None else edit.caption_margin_v
+    music_volume = 0.28 if edit is None else edit.music_volume
+    overlay_hook = hook if hook_overlay else ""
+
     # Per-clip file name so parallel/rerenders don't collide.
     ass_name = f"{out.stem}.ass"
-    (out.parent / ass_name).write_text(build_ass(cap_words, hook, 0.0, total), encoding="utf-8")
-    graph = build_graph(mode, info, cx, shots, start, ass_name, total, progress, music_path is not None)
+    (out.parent / ass_name).write_text(
+        build_ass(cap_words, overlay_hook, 0.0, total, captions=captions, caption_color=caption_color,
+                  caption_size=caption_size, caption_margin_v=caption_margin_v, hook_overlay=hook_overlay),
+        encoding="utf-8",
+    )
+    graph = build_graph(mode, info, cx, shots, start, ass_name, total, progress, music_path is not None, music_volume)
 
     tmp_name = f"{out.stem}.part.mp4"
     cmd = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(src.resolve())]

@@ -63,8 +63,8 @@ the Cloudflare API, so nothing is blocked on this.
 ## Local checks
 
 ```bash
-python selftest.py                       # backend (52 checks)
-cd worker && npm install && npm test     # gateway against a real backend (21 checks)
+python selftest.py                       # backend (124 checks)
+cd worker && npm install && npm test     # gateway against a real backend (27 checks)
 ```
 
 ## Troubleshooting
@@ -75,4 +75,16 @@ cd worker && npm install && npm test     # gateway against a real backend (21 ch
 | Tunnel shows "Inactive/Down" in the dashboard | `cloudflared` isn't running or can't reach Cloudflare (UDP 7844 blocked) |
 | Sign-in loops back to the login page | cookies blocked, or the password is wrong (wait: wrong tries are slowed by ~1 s) |
 | Video won't play | hard-refresh; check the clip exists in `data/jobs/<id>/clips/` |
-| YouTube download fails | it runs from your home IP, so this is usually a yt-dlp update (`pip install -U yt-dlp`) or needs cookies, see README |
+| YouTube download fails / HTTP 403 | it runs from your home IP. Update yt-dlp (`pip install -U "yt-dlp[default]"`), install Deno, then set `YTDLP_COOKIES_FROM_BROWSER=chrome` (or safari/firefox/brave) or `YTDLP_COOKIES_FILE`. You can also use Upload Raw Video. See README |
+| Raw video upload fails with 413 / "too large" | Cloudflare caps request bodies by plan: **100 MB** on Free/Pro, **200 MB** on Business, up to 5 GB on Enterprise. The Worker streams `/api/jobs/upload` through to your PC and rejects oversized `Content-Length` with a JSON error. For bigger files, open `http://127.0.0.1:8000` on the PC (limit `MAX_UPLOAD_MB`, default 2048) or compress the video. |
+| Upload hangs or Worker memory error | the gateway now streams the multipart body instead of buffering it. Redeploy the Worker if you are still on an older version that called `arrayBuffer()`. |
+
+## Raw video uploads through the gateway
+
+`POST /api/jobs/upload` and `POST /api/music/upload` are forwarded like every other `/api/*` route. Previewing a track uses `GET /api/music/<filename>`. The Worker:
+
+1. Checks `Content-Length` against `GATEWAY_UPLOAD_MB` (default **100**, matching Cloudflare Free/Pro).
+2. Streams the multipart body to ReelForge with `X-Origin-Secret` — it does not load the file into Worker memory (Workers have a 128 MB isolate limit).
+3. Returns the backend JSON unchanged, including validation errors.
+
+Cloudflare may still reject a body above the zone plan limit with a plain `413` before the Worker runs. The website shows a clear message in that case. Local `python run.py` is not subject to the gateway cap.
