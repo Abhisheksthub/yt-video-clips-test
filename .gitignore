@@ -10,6 +10,11 @@ worker/.wrangler/
 node_modules/
 .dev.vars
 
-# music tracks stay on your PC
+# User-uploaded music stays on your PC. Bundled original tracks are committed.
 assets/music/*
 !assets/music/README.txt
+!assets/music/chill-lofi.mp3
+!assets/music/upbeat-energy.mp3
+!assets/music/cinematic-ambient.mp3
+!assets/music/deep-focus.mp3
+!assets/music/modern-tech.mp3

@@ -78,6 +78,9 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 .mode b{display:block;margin-bottom:4px}
 .mode small{color:var(--muted)}
 .hint{font-size:12.5px;color:var(--muted);margin-top:8px}
+.musicbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.musicbar select{flex:1;min-width:140px}
+.musicbar button{padding:8px 12px;font-size:13px}
 @media (max-width:640px){.modes{grid-template-columns:1fr}}
 </style>
 </head>
@@ -140,12 +143,20 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
         <div><label for="reframe">Reframe to 9:16</label>
           <select id="reframe"><option value="smart">Smart (faces)</option><option value="fill">Centre crop</option><option value="blur">Blurred background</option></select></div>
         <div><label for="gap">Silence threshold (s)</label><input type="number" id="gap" value="0.45" min="0.15" max="2" step="0.05"></div>
-        <div><label for="music">Background music</label>
-          <select id="music"><option value="">None</option></select></div>
         <div><label for="mvol">Music volume</label><input type="range" id="mvol" min="0" max="100" value="28"><div class="hint" id="mvolLbl">28%</div></div>
         <div><label for="capColor">Caption highlight</label><input type="color" id="capColor" value="#ffd600"></div>
         <div><label for="capSize">Caption font size</label><input type="number" id="capSize" value="80" min="40" max="140"></div>
         <div><label for="capPos">Caption height</label><input type="range" id="capPos" min="120" max="900" value="430"><div class="hint" id="capPosLbl">430 (higher = further up)</div></div>
+      </div>
+      <div style="margin-top:12px">
+        <label for="music">Background music</label>
+        <div class="musicbar">
+          <select id="music"><option value="">None</option></select>
+          <button type="button" class="ghost" id="previewMusic">Preview</button>
+          <button type="button" class="ghost" id="uploadMusicBtn">+ Upload music</button>
+        </div>
+        <input type="file" id="musicFile" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/*" class="hidden">
+        <audio id="musicPreview" preload="none"></audio>
       </div>
       <label class="check"><input type="checkbox" id="tighten" checked><span>Jump cuts / silence removal<small>Cuts silences longer than the threshold and filler words (um, uh).</small></span></label>
       <label class="check"><input type="checkbox" id="zoom" checked><span>Punch-in zooms<small>Alternates close-ups and wide shots so the video never feels static.</small></span></label>
@@ -220,7 +231,7 @@ function musicOptions(selected) {
 async function loadHealth() {
   health = await api("/api/health");
   if (health.password_protected) $("logout").style.display = "";
-  $("music").innerHTML = musicOptions("");
+  $("music").innerHTML = musicOptions($("music").value || "");
   const llm = health.llm_provider === "none" ? ["none (basic mode)", "warn"] : [health.llm_provider, "ok"];
   $("chips").innerHTML =
     chip("FFmpeg", health.ffmpeg ? "ok" : "missing", health.ffmpeg ? "ok" : "bad") +
@@ -267,6 +278,46 @@ function syncModeUi() {
   $("maxWrap").classList.toggle("hidden", !highlights);
   $("fullOpts").classList.toggle("hidden", sourceMode !== "upload" || editMode !== "full");
 }
+let previewing = "";
+function previewTrack(name) {
+  const audio = $("musicPreview");
+  if (!name || name === "auto") {
+    const tracks = health.music_tracks || [];
+    name = tracks[0] || "";
+  }
+  if (!name) { alert("Choose a music track to preview."); return; }
+  if (previewing === name && !audio.paused) {
+    audio.pause();
+    previewing = "";
+    $("previewMusic").textContent = "Preview";
+    return;
+  }
+  audio.src = "/api/music/" + encodeURIComponent(name);
+  audio.play().catch(() => {});
+  previewing = name;
+  $("previewMusic").textContent = "Pause";
+}
+$("previewMusic").onclick = () => previewTrack($("music").value);
+$("musicPreview").onended = () => { previewing = ""; $("previewMusic").textContent = "Preview"; };
+$("uploadMusicBtn").onclick = () => $("musicFile").click();
+$("musicFile").onchange = async () => {
+  const file = $("musicFile").files[0];
+  $("musicFile").value = "";
+  if (!file) return;
+  $("formErr").textContent = "";
+  try {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const r = await fetch("/api/music/upload", {method: "POST", body: form});
+    let data = {};
+    try { data = await r.json(); } catch (e) {}
+    if (r.status === 401) { location.href = "/login"; throw new Error("Please sign in."); }
+    if (!r.ok) throw new Error(data.detail || ("Music upload failed (" + r.status + ")"));
+    health.music_tracks = data.tracks || [];
+    $("music").innerHTML = musicOptions(data.name);
+  } catch (e) { $("formErr").textContent = e.message; }
+};
+
 $("tabYt").onclick = () => setSource("youtube");
 $("tabUp").onclick = () => setSource("upload");
 $("modeFull").onclick = () => setEditMode("full");
@@ -434,7 +485,8 @@ function renderClips(job) {
           <div class="row">
             <div><label>Reframe</label><select data-f="reframe" ${dis}><option value="smart"${eo.reframe==="smart"?" selected":""}>Smart</option><option value="fill"${eo.reframe==="fill"?" selected":""}>Centre crop</option><option value="blur"${eo.reframe==="blur"?" selected":""}>Blur</option></select></div>
             <div><label>Silence (s)</label><input type="number" data-f="silence_gap" value="${esc(eo.silence_gap)}" min="0.15" max="2" step="0.05" ${dis}></div>
-            <div><label>Music</label><select data-f="music" ${dis}>${musicOptions(eo.music)}</select></div>
+            <div><label>Music</label><div class="musicbar"><select data-f="music" ${dis}>${musicOptions(eo.music)}</select>
+              <button type="button" class="ghost" data-act="preview-music" ${dis}>Preview</button></div></div>
             <div><label>Music volume</label><input type="number" data-f="music_volume" value="${esc(eo.music_volume)}" min="0" max="1" step="0.05" ${dis}></div>
             <div><label>Caption colour</label><input type="color" data-f="caption_color" value="${esc(eo.caption_color || "#FFD600")}" ${dis}></div>
             <div><label>Caption size</label><input type="number" data-f="caption_size" value="${esc(eo.caption_size)}" min="40" max="140" ${dis}></div>
@@ -499,6 +551,10 @@ $("grid").addEventListener("click", async e => {
       await api(`/api/jobs/${currentJob}/clips/${id}/publish`, {method: "POST"});
     } else if (btn.dataset.act === "rerender") {
       await api(`/api/jobs/${currentJob}/clips/${id}/rerender`, {method: "POST", body: JSON.stringify(clipPayload(card))});
+    } else if (btn.dataset.act === "preview-music") {
+      previewTrack(card.querySelector('[data-f=music]').value);
+      btn.disabled = false;
+      return;
     }
     clearInterval(timer); poll(); timer = setInterval(poll, 2000);
   } catch (err) { alert(err.message); btn.disabled = false; }

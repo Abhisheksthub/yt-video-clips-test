@@ -112,7 +112,8 @@ Every Reel is edited automatically, and each part can be switched off on the for
   long stretches, the usual way talking-head Reels keep attention.
 - **Progress bar**: a thin bar near the top that fills as the video plays.
 - **Captions**: word-by-word with the active word highlighted and a small pop-in, plus the hook text over the first 3 seconds.
-- **Background music** (optional): drop royalty-free tracks into `assets/music/` (see the README there). They are mixed quietly
+- **Background music** (optional): five original royalty-free beds ship in `assets/music/`. Preview a track in the browser,
+  pick Auto, or upload your own `.mp3` / `.wav` / `.m4a` / `.aac` / `.ogg` with **+ Upload music**. Tracks are mixed quietly
   under the speech and dip automatically while someone talks. Instagram's own music library can't be used through the API.
 
 Planned, not built: stock B-roll cut-ins from a free library (needs a free Pexels key), emoji in captions, sound-effect whooshes.

@@ -183,6 +183,71 @@ def get_trends():
     return {"geo": settings.trends_geo, "trends": trends.get_trends(settings.trends_geo)}
 
 
+def _safe_music_name(filename: str) -> str:
+    name = Path(filename or "").name
+    ext = Path(name).suffix.lower()
+    if ext not in render.MUSIC_EXTS:
+        allowed = ", ".join(sorted(render.MUSIC_EXTS))
+        raise HTTPException(400, f"Unsupported music type. Upload one of: {allowed}.")
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(name).stem).strip("-._") or "track"
+    return f"{stem[:80]}{ext}"
+
+
+def _unique_music_path(filename: str) -> Path:
+    folder = Path(settings.music_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / filename
+    if not dest.exists():
+        return dest
+    stem, ext = dest.stem, dest.suffix
+    for i in range(2, 1000):
+        candidate = folder / f"{stem}-{i}{ext}"
+        if not candidate.exists():
+            return candidate
+    raise HTTPException(400, "Could not find a free filename for that track.")
+
+
+@app.get("/api/music")
+def list_music_tracks():
+    return {"tracks": render.list_music()}
+
+
+@app.get("/api/music/{name}")
+def preview_music(name: str):
+    path = render.music_file(name)
+    if not path:
+        raise HTTPException(404, "Track not found")
+    return FileResponse(path, media_type=render.MUSIC_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+
+
+@app.post("/api/music/upload")
+async def upload_music(file: UploadFile = File(...)):
+    filename = _safe_music_name(file.filename or "track.mp3")
+    dest = _unique_music_path(filename)
+    max_bytes = 25 * 1024 * 1024
+    written = 0
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    try:
+        with tmp.open("wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise HTTPException(413, "Music files must be 25 MB or smaller.")
+                out.write(chunk)
+        if written == 0:
+            raise HTTPException(400, "The uploaded music file is empty.")
+        tmp.replace(dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+    return {"name": dest.name, "tracks": render.list_music()}
+
+
 @app.post("/api/instagram/test")
 def test_instagram():
     try:

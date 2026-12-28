@@ -112,6 +112,9 @@ check(r.status === 200 && (await r.text()).includes("ReelForge"), "signed-in use
 r = await req("/api/health", { headers: auth });
 const health = await r.json();
 check(r.status === 200 && health.ffmpeg === true && health.password_protected === true, "API call reaches the backend with the origin secret");
+r = await req("/api/music/chill-lofi.mp3", { headers: auth });
+check(r.status === 200 && (r.headers.get("content-type") || "").startsWith("audio/") && (await r.arrayBuffer()).byteLength > 10000,
+  "bundled music preview streams through the gateway");
 
 r = await req("/api/jobs", { method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: "{}" });
 check(r.status === 403, "state-changing call without matching Origin blocked (CSRF)");

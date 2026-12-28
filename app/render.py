@@ -259,11 +259,30 @@ def build_graph(mode: str, info: dict, cx: float | None, shots: list[editor.Shot
     return ";".join(parts)
 
 
+MUSIC_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".aac"}
+MUSIC_TYPES = {
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".aac": "audio/aac",
+}
+
+
 def list_music() -> list[str]:
     d = Path(settings.music_dir)
     if not d.is_dir():
         return []
-    return sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg", ".aac"))
+    return sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in MUSIC_EXTS)
+
+
+def music_file(name: str) -> Path | None:
+    """Return a track path only if it is a real file inside the music folder."""
+    safe = Path(name or "").name
+    if not safe or safe not in list_music():
+        return None
+    path = Path(settings.music_dir) / safe
+    return path if path.is_file() else None
 
 
 def resolve_music(choice: str, seed: str = "") -> Path | None:

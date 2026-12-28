@@ -63,8 +63,8 @@ the Cloudflare API, so nothing is blocked on this.
 ## Local checks
 
 ```bash
-python selftest.py                       # backend (112 checks)
-cd worker && npm install && npm test     # gateway against a real backend (26 checks)
+python selftest.py                       # backend (124 checks)
+cd worker && npm install && npm test     # gateway against a real backend (27 checks)
 ```
 
 ## Troubleshooting
@@ -81,7 +81,7 @@ cd worker && npm install && npm test     # gateway against a real backend (26 ch
 
 ## Raw video uploads through the gateway
 
-`POST /api/jobs/upload` is forwarded like every other `/api/*` route. The Worker:
+`POST /api/jobs/upload` and `POST /api/music/upload` are forwarded like every other `/api/*` route. Previewing a track uses `GET /api/music/<filename>`. The Worker:
 
 1. Checks `Content-Length` against `GATEWAY_UPLOAD_MB` (default **100**, matching Cloudflare Free/Pro).
 2. Streams the multipart body to ReelForge with `X-Origin-Secret` — it does not load the file into Worker memory (Workers have a 128 MB isolate limit).

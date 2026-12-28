@@ -173,6 +173,17 @@ render.render_clip(silent, tmp / "edit_noaudio" / "clip.mp4", 5, 25, [w for w in
 check(not render.probe(tmp / "edit_noaudio" / "clip.mp4")["has_audio"], "silent source without music renders (no audio track)")
 render.render_clip(silent, tmp / "edit_noaudio_m" / "clip.mp4", 5, 25, [w for w in ewords if w["end"] < 25], "h", "fill", eo, mp)
 check(render.probe(tmp / "edit_noaudio_m" / "clip.mp4")["has_audio"], "silent source + music gets the music track")
+bundled = Path(__file__).parent / "assets" / "music"
+bundled_tracks = sorted(p.name for p in bundled.glob("*.mp3"))
+check(bundled_tracks == ["chill-lofi.mp3", "cinematic-ambient.mp3", "deep-focus.mp3", "modern-tech.mp3", "upbeat-energy.mp3"],
+      f"bundled music tracks present ({bundled_tracks})")
+settings.music_dir = bundled
+check(render.list_music() == bundled_tracks, "list_music sees the bundled tracks")
+bm = render.resolve_music("chill-lofi.mp3")
+check(bm is not None and bm.exists() and render.music_file("../README.txt") is None, "bundled track resolves and path escape is blocked")
+res_b = render.render_clip(src, tmp / "edit_bundled" / "clip.mp4", e_start, e_end, ewords, "h", "fill", eo, bm)
+check(render.probe(tmp / "edit_bundled" / "clip.mp4")["has_audio"] and res_b["duration"] > 5,
+      "render with a selected bundled music track")
 settings.music_dir = tmp / "no-music"
 
 # ---- trend feed parsing (sample feeds in the documented RSS shape; no network) ------------------
@@ -320,6 +331,26 @@ with TestClient(app) as client:
     check(home.status_code == 200 and "Upload Raw Video" in home.text and "Full Reel Edit" in home.text,
           "GET / serves the UI with upload + edit modes")
     check(h.get("max_upload_mb") and ".mp4" in h.get("upload_extensions", []), "health reports upload limits")
+    check("Preview" in home.text and "+ Upload music" in home.text, "UI includes music preview and upload controls")
+
+    settings.music_dir = Path(__file__).parent / "assets" / "music"
+    listed = client.get("/api/music").json()["tracks"]
+    check("chill-lofi.mp3" in listed and "upbeat-energy.mp3" in listed, "GET /api/music lists bundled tracks")
+    preview = client.get("/api/music/chill-lofi.mp3")
+    check(preview.status_code == 200 and preview.headers["content-type"].startswith("audio/") and len(preview.content) > 10000,
+          "bundled track can be previewed")
+    check(client.get("/api/music/../README.txt").status_code in (404, 422), "music preview blocks path traversal")
+    bad_music = client.post("/api/music/upload", files={"file": ("notes.txt", b"not audio", "text/plain")})
+    check(bad_music.status_code == 400, "music upload rejects unsupported formats")
+    wav_bytes = (tmp / "music" / "track one.wav").read_bytes()
+    up_music = client.post("/api/music/upload", files={"file": ("../../My Song!.wav", wav_bytes, "audio/wav")})
+    check(up_music.status_code == 200, f"custom music upload accepted ({up_music.status_code} {up_music.text[:160]})")
+    uploaded_name = up_music.json()["name"]
+    check(uploaded_name == "My-Song.wav" and "My-Song.wav" in up_music.json()["tracks"],
+          "uploaded music filename is sanitised")
+    check(client.get("/api/music/My-Song.wav").status_code == 200, "uploaded music can be previewed")
+    (settings.music_dir / "My-Song.wav").unlink(missing_ok=True)
+    settings.music_dir = tmp / "no-music"
     body = {"url": "https://www.youtube.com/watch?v=abc123", "num_clips": 2, "min_len": 20, "max_len": 40}
     check(client.post("/api/jobs", json=body).status_code == 400, "job rejected without rights confirmation")
     check(client.post("/api/jobs", json={**body, "rights_confirmed": True, "url": "https://evil.example/x"}).status_code == 400,
