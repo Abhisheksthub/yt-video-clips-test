@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clipper, instagram, jobs, pipeline, render, style, trends, upload  # noqa: E402
+from app import clipper, downloader, instagram, jobs, pipeline, render, style, trends, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -224,6 +224,88 @@ check("Dialogue:" not in ass_off, "captions and hook overlay can be switched off
 ass_style = render.build_ass(words, "HOOK", 0.0, 10.0, caption_color="#00FF88", caption_size=64, caption_margin_v=300)
 check("Style: Cap,Arial,64," in ass_style and ",300,1" in ass_style, "caption size and vertical position land in ASS")
 check(render.hex_to_ass("#00FF88") == "&H0088FF00&", "caption highlight colour converts to ASS BGR")
+
+# ---- YouTube download helpers (offline) --------------------------------------
+check(downloader.strip_ansi("\x1b[0;31mERROR:\x1b[0m unable to download") == "ERROR: unable to download",
+      "ANSI escape codes are stripped from yt-dlp errors")
+check(downloader.strip_ansi("[0;31mERROR: [0m HTTP Error 403") == "ERROR:  HTTP Error 403",
+      "bare colour codes without ESC are stripped")
+check(downloader.is_forbidden_error("ERROR: unable to download video data: HTTP Error 403: Forbidden"),
+      "403 / Forbidden errors are detected")
+check(downloader.cookies_from_browser_tuple("chrome") == ("chrome", None, None, None),
+      "cookies-from-browser accepts chrome")
+check(downloader.cookies_from_browser_tuple("Safari:Default") == ("safari", "Default", None, None),
+      "cookies-from-browser accepts safari with a profile")
+try:
+    downloader.cookies_from_browser_tuple("netscape")
+    check(False, "unsupported browser should be rejected")
+except ValueError:
+    check(True, "unsupported cookies-from-browser value is rejected")
+
+settings.ytdlp_cookies_from_browser = "brave"
+opts = downloader.build_ydl_opts(tmp / "ydl", player_clients=["web_safari"])
+check(opts["no_color"] is True and "ejs:github" in opts["remote_components"],
+      "yt-dlp opts disable colour and allow EJS remote components")
+check(opts["cookiesfrombrowser"][0] == "brave" and opts["extractor_args"]["youtube"]["player_client"] == ["web_safari"],
+      "yt-dlp opts pass cookies-from-browser and player_client fallback")
+settings.ytdlp_cookies_from_browser = ""
+
+class _FakeYDL:
+    attempts = []
+
+    def __init__(self, opts):
+        self.opts = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def extract_info(self, url, download=False):
+        clients = ((self.opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client")
+        _FakeYDL.attempts.append({"download": download, "clients": clients, "no_color": self.opts.get("no_color")})
+        if not clients:
+            raise RuntimeError("\x1b[0;31mERROR:\x1b[0m unable to download video data: HTTP Error 403: Forbidden")
+        dest = Path(self.opts["outtmpl"].replace("%(ext)s", "mp4"))
+        dest.write_bytes(b"fake-mp4")
+        return {"id": "abc", "title": "Fallback video", "duration": 42, "webpage_url": url,
+                "channel": "Test", "tags": [], "description": ""}
+
+ydl_dir = tmp / "ydl-fallback"
+meta_fb, path_fb = downloader.download("https://www.youtube.com/watch?v=abc123", ydl_dir, ydl_cls=_FakeYDL)
+check(len(_FakeYDL.attempts) == 2 and _FakeYDL.attempts[0]["download"] is True and _FakeYDL.attempts[0]["clients"] is None,
+      "download uses a single extract_info(download=True) pass")
+check(_FakeYDL.attempts[1]["clients"] == ["default", "-web_embedded"] and meta_fb["title"] == "Fallback video" and path_fb.exists(),
+      "403 on the default client falls back to the next player_client strategy")
+
+class _Always403:
+    def __init__(self, opts):
+        self.opts = opts
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def extract_info(self, url, download=False):
+        raise RuntimeError("[0;31mERROR: [0m HTTP Error 403: Forbidden")
+
+try:
+    downloader.download("https://www.youtube.com/watch?v=abc123", tmp / "ydl-403", ydl_cls=_Always403)
+    check(False, "persistent 403 should raise")
+except RuntimeError as exc:
+    msg = str(exc)
+    check("YTDLP_COOKIES_FROM_BROWSER=chrome" in msg and "Upload Raw Video" in msg and "\x1b" not in msg and "[0;31m" not in msg,
+          "persistent 403 returns actionable guidance without ANSI codes")
+
+# Config reads YTDLP_COOKIES_FROM_BROWSER from the environment on Settings init.
+_old = os.environ.get("YTDLP_COOKIES_FROM_BROWSER")
+os.environ["YTDLP_COOKIES_FROM_BROWSER"] = "firefox"
+from app.config import Settings  # noqa: E402
+check(Settings().ytdlp_cookies_from_browser == "firefox", "Settings reads YTDLP_COOKIES_FROM_BROWSER")
+if _old is None:
+    os.environ.pop("YTDLP_COOKIES_FROM_BROWSER", None)
+else:
+    os.environ["YTDLP_COOKIES_FROM_BROWSER"] = _old
 
 # ---- API + pipeline (download / transcribe stubbed) ---------------------------------------
 pipeline.downloader.download = lambda url, wd, prog=None: ({**meta, "source_file": str(src)}, src)

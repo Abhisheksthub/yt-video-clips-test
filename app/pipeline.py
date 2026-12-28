@@ -34,8 +34,9 @@ def run_job(job_id: str, source_path: str | None = None) -> None:
         _run(job_id, source_path)
     except Exception as exc:
         logger.exception("Job %s failed", job_id)
-        jobs.log(job_id, f"ERROR: {exc}")
-        jobs.update(job_id, status="error", error=str(exc)[:800], message="Failed")
+        err = downloader.strip_ansi(str(exc))
+        jobs.log(job_id, f"ERROR: {err}")
+        jobs.update(job_id, status="error", error=err[:800], message="Failed")
 
 
 def _trim_window(opts: dict, duration: float) -> tuple[float, float]:

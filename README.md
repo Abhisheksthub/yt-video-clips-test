@@ -125,8 +125,11 @@ Planned, not built: stock B-roll cut-ins from a free library (needs a free Pexel
 
 ## Troubleshooting
 
-- **YouTube download fails / "confirm you're not a bot"**: update (`pip install -U yt-dlp`), export a `cookies.txt` from your
-  browser and set `YTDLP_COOKIES_FILE`, and see yt-dlp's docs about its JavaScript runtime requirement.- **First local transcription is slow**: it downloads the Whisper model once. Use `WHISPER_MODEL_SIZE=tiny`, or add a Groq key.
+- **YouTube download fails / HTTP 403 / "confirm you're not a bot"**: update (`pip install -U "yt-dlp[default]"`), install
+  [Deno](https://deno.com) so yt-dlp can solve YouTube's JavaScript challenges, then retry. If YouTube still blocks anonymous
+  downloads from your IP, set `YTDLP_COOKIES_FROM_BROWSER=chrome` (or `safari`, `firefox`, `brave`) in `.env` and restart, or
+  export a `cookies.txt` and set `YTDLP_COOKIES_FILE`. You can also skip YouTube and use the **Upload Raw Video** tab.
+- **First local transcription is slow**: it downloads the Whisper model once. Use `WHISPER_MODEL_SIZE=tiny`, or add a Groq key.
 - **Gemini/Groq 429 errors**: free-tier rate limits. The app retries; for long videos wait a minute and retry.
 - **Smart reframe just centre-crops**: that happens when no face is found or OpenCV 5.x is installed (it lacks the face data file).
   Use `opencv-python-headless<5` as pinned in `requirements.txt`.

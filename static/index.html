@@ -192,7 +192,8 @@ const ALLOWED = [".mp4",".mov",".mkv",".webm",".m4v"];
 let health = {}, currentJob = null, timer = null, lastSig = "";
 let sourceMode = "youtube", editMode = "full", pickedFile = null;
 
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const stripAnsi = s => String(s ?? "").replace(/\u001b\[[0-9;]*[A-Za-z]/g, "").replace(/\[[0-9;]*m/g, "");
+const esc = s => stripAnsi(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const localHost = ["localhost","127.0.0.1"].includes(location.hostname);
 
 async function api(path, opts = {}) {
@@ -392,8 +393,8 @@ function renderJob(job) {
   }).join("");
   $("bar").style.width = job.progress + "%";
   $("msg").textContent = job.status === "error" ? "" : job.message;
-  $("jobErr").textContent = job.error || "";
-  $("log").textContent = (job.log || []).map(l => new Date(l.t * 1000).toLocaleTimeString() + "  " + l.msg).join("\n");
+  $("jobErr").textContent = stripAnsi(job.error || "");
+  $("log").textContent = (job.log || []).map(l => new Date(l.t * 1000).toLocaleTimeString() + "  " + stripAnsi(l.msg)).join("\n");
 
   const tags = [...(job.trends || []).slice(0, 10).map(t => "🔥 " + t.title), ...(job.news || []).slice(0, 4).map(n => "📰 " + n)];
   $("researchBox").classList.toggle("hidden", !tags.length);
