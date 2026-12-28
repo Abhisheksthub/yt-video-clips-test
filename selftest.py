@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clipper, instagram, jobs, pipeline, render, trends  # noqa: E402
+from app import clipper, instagram, jobs, pipeline, render, style, trends, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -201,6 +201,30 @@ check(trends.topic_keywords({"title": "How to save money fast", "tags": ["financ
       "topic keywords: niche first, then tags")
 trends._cache.clear()
 
+# ---- style prompt overrides + upload helpers --------------------------------
+ov = style.apply_style_overrides({"tighten": True, "zoom": True, "reframe": "smart", "music": "auto"},
+                                 "snappy pacing, no zooms, blurred background, no music")
+check(ov["tighten"] is True and ov["silence_gap"] == 0.28, "style: snappy pacing lowers the silence threshold")
+check(ov["zoom"] is False and ov["reframe"] == "blur" and ov["music"] == "", "style: clear requests flip zoom/reframe/music")
+plain = style.apply_style_overrides({"zoom": True}, "make it feel premium and cinematic")
+check(plain["zoom"] is True, "style: vague wording does not flip controls")
+check(upload.extension_of("clip.MOV") == ".mov", "upload: extension check is case-insensitive")
+try:
+    upload.extension_of("notes.txt")
+    check(False, "upload: .txt should be rejected")
+except Exception as exc:
+    check(getattr(exc, "status_code", None) == 400, "upload: unsupported type rejected")
+copy = clipper.heuristic_full_copy(transcript, meta, {"niche": "finance"})
+check(copy["hook"] and copy["caption"] and copy["hashtags"], "full-reel heuristic writes hook, caption, hashtags")
+user_copy = clipper.write_full_copy(transcript, meta, [], [], {"hook": "My custom hook", "caption": "Mine", "hashtags": ["#Mine"]})
+check(user_copy["hook"] == "My custom hook" and user_copy["caption"] == "Mine" and user_copy["hashtags"] == ["#Mine"],
+      "full-reel user hook/caption/hashtags win")
+ass_off = render.build_ass(words, "HOOK", 0.0, 10.0, captions=False, hook_overlay=False)
+check("Dialogue:" not in ass_off, "captions and hook overlay can be switched off")
+ass_style = render.build_ass(words, "HOOK", 0.0, 10.0, caption_color="#00FF88", caption_size=64, caption_margin_v=300)
+check("Style: Cap,Arial,64," in ass_style and ",300,1" in ass_style, "caption size and vertical position land in ASS")
+check(render.hex_to_ass("#00FF88") == "&H0088FF00&", "caption highlight colour converts to ASS BGR")
+
 # ---- API + pipeline (download / transcribe stubbed) ---------------------------------------
 pipeline.downloader.download = lambda url, wd, prog=None: ({**meta, "source_file": str(src)}, src)
 pipeline.transcribe.transcribe = lambda *a, **k: transcript
@@ -210,7 +234,10 @@ pipeline.trends.topic_news = lambda q, geo, per_query=5: ["RBI keeps repo rate u
 with TestClient(app) as client:
     h = client.get("/api/health").json()
     check(h["ffmpeg"] and h["llm_provider"] == "none" and not h["instagram"] and h["music_tracks"] == [], "GET /api/health")
-    check(client.get("/").status_code == 200, "GET / serves the UI")
+    home = client.get("/")
+    check(home.status_code == 200 and "Upload Raw Video" in home.text and "Full Reel Edit" in home.text,
+          "GET / serves the UI with upload + edit modes")
+    check(h.get("max_upload_mb") and ".mp4" in h.get("upload_extensions", []), "health reports upload limits")
     body = {"url": "https://www.youtube.com/watch?v=abc123", "num_clips": 2, "min_len": 20, "max_len": 40}
     check(client.post("/api/jobs", json=body).status_code == 400, "job rejected without rights confirmation")
     check(client.post("/api/jobs", json={**body, "rights_confirmed": True, "url": "https://evil.example/x"}).status_code == 400,
@@ -250,6 +277,81 @@ with TestClient(app) as client:
     check(cl["status"] == "ready" and cl["hook"] == "A brand new hook", "re-render finished")
 
     check(client.post(f"/api/jobs/{job_id}/clips/{cid}/publish").status_code == 400, "publish blocked until Instagram configured")
+
+    # custom editing controls on re-render
+    rr2 = client.post(f"/api/jobs/{job_id}/clips/{cid}/rerender", json={
+        "hook": " Tweaked hook", "tighten": False, "zoom": False, "progress_bar": False,
+        "captions": False, "hook_overlay": False, "reframe": "blur", "silence_gap": 0.8,
+        "caption_color": "#00FF88", "caption_size": 64, "caption_margin_v": 280, "music_volume": 0.1,
+    })
+    check(rr2.status_code == 200, "re-render with custom editing controls accepted")
+    for _ in range(90):
+        cl = next(x for x in client.get(f"/api/jobs/{job_id}").json()["clips"] if x["id"] == cid)
+        if cl["status"] != "rendering":
+            break
+        time.sleep(1)
+    check(cl["status"] == "ready" and cl["edit_options"]["tighten"] is False and cl["edit_options"]["reframe"] == "blur",
+          "re-render stored and applied custom editing controls")
+    check(cl["edit"]["shots"] == 1, "turning jump cuts and zooms off re-renders a single shot")
+
+    # ---- raw video upload: validation + Full Reel Edit + Highlight Clips ----
+    with open(src, "rb") as fh:
+        bad = client.post("/api/jobs/upload", files={"file": ("notes.txt", fh, "text/plain")},
+                          data={"rights_confirmed": "true"})
+    check(bad.status_code == 400, "upload rejects unsupported file types")
+    with open(src, "rb") as fh:
+        norights = client.post("/api/jobs/upload", files={"file": ("raw.mp4", fh, "video/mp4")},
+                               data={"rights_confirmed": "false", "edit_mode": "full"})
+    check(norights.status_code == 400, "upload rejected without rights confirmation")
+
+    def wait_job(jid, seconds=180):
+        job = {}
+        for _ in range(seconds):
+            job = client.get(f"/api/jobs/{jid}").json()
+            if job["status"] in ("review", "error"):
+                return job
+            time.sleep(1)
+        return job
+
+    with open(src, "rb") as fh:
+        up = client.post("/api/jobs/upload", files={"file": ("studio-take.mp4", fh, "video/mp4")},
+                         data={"rights_confirmed": "true", "edit_mode": "full", "num_clips": "2",
+                               "min_len": "20", "max_len": "40", "reframe": "fill",
+                               "style_prompt": "snappy pacing, punchy hook",
+                               "hook": "Full reel hook", "caption": "Full reel caption",
+                               "hashtags": "#studio #reel", "trim_start": "2", "trim_end": "40"})
+    check(up.status_code == 200, f"raw upload accepted ({up.status_code} {up.text[:200]})")
+    full_id = up.json()["id"]
+    saved_src = list((Path(settings.jobs_dir) / full_id).glob("source.*"))
+    check(saved_src and saved_src[0].stat().st_size == src.stat().st_size, "upload streamed the file into the job folder")
+    full_job = wait_job(full_id)
+    check(full_job["status"] == "review", f"full reel pipeline finished (status={full_job['status']} {full_job.get('error', '')})")
+    check(full_job.get("source") == "upload" and len(full_job["clips"]) == 1, "full reel mode produced exactly one clip")
+    fc = full_job["clips"][0]
+    check(fc["status"] == "ready" and fc["hook"] == "Full reel hook" and fc["caption"] == "Full reel caption",
+          "full reel used the user hook and caption")
+    check(abs(fc["start"] - 2) < 0.05 and abs(fc["end"] - 40) < 0.05, "full reel honoured trim start/end")
+    check(full_job["options"].get("silence_gap") == 0.28, "style prompt applied snappy pacing on the upload job")
+    r = client.get(f"/media/{full_id}/{fc['id']}.mp4")
+    check(r.status_code == 200 and r.headers["content-type"] == "video/mp4" and len(r.content) > 1000,
+          "full reel MP4 is downloadable")
+    check(client.get(f"/media/{full_id}/source.mp4").status_code == 404, "uploaded source is not publicly served")
+
+    with open(src, "rb") as fh:
+        up2 = client.post("/api/jobs/upload", files={"file": ("highlights.mp4", fh, "video/mp4")},
+                          data={"rights_confirmed": "true", "edit_mode": "highlights", "num_clips": "2",
+                                "min_len": "20", "max_len": "40", "reframe": "fill"})
+    check(up2.status_code == 200, "highlight-mode upload accepted")
+    hi_id = up2.json()["id"]
+    hi_job = wait_job(hi_id)
+    check(hi_job["status"] == "review", f"highlight upload pipeline finished (status={hi_job['status']} {hi_job.get('error', '')})")
+    ready_hi = [x for x in hi_job["clips"] if x["status"] == "ready"]
+    check(1 <= len(ready_hi) <= 2, f"highlight mode rendered {len(ready_hi)} clip(s) from the raw video")
+    hid = ready_hi[0]["id"]
+    r = client.get(f"/media/{hi_id}/{hid}.mp4")
+    check(r.status_code == 200 and len(r.content) > 1000, "highlight clip from raw upload is downloadable")
+    listed = client.get("/api/jobs").json()
+    check(any(j["id"] == full_id and j.get("source") == "upload" for j in listed), "recent jobs include the upload")
 
     # ---- Instagram flow against a mocked Graph API ----
     settings.ig_user_id, settings.ig_access_token = "1789", "SECRET_TOKEN"

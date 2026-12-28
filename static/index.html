@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ReelForge · YouTube to Instagram Reels</title>
+<title>ReelForge · YouTube or raw video to Instagram Reels</title>
 <style>
 :root{--bg:#0a0a0f;--panel:#13131b;--panel2:#1a1a25;--line:#2a2a3a;--text:#f3f3f8;--muted:#9696ad;
 --accent:#ff5c8a;--accent2:#ffb347;--ok:#35d49a;--bad:#ff6b6b;--warn:#ffc24b;--radius:16px}
@@ -21,11 +21,13 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;fl
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:18px}
 h2{margin:0 0 12px;font-size:16px;letter-spacing:-.01em}
 label{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px}
-input[type=text],input[type=number],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+input[type=text],input[type=number],input[type=color],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
 border-radius:10px;padding:10px 12px;font:inherit;outline:none}
+input[type=color]{padding:4px;height:42px}
+input[type=range]{width:100%;accent-color:var(--accent)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 textarea{resize:vertical;min-height:92px}
-.row{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:12px}
+.row{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:12px}
 .check{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;color:var(--text);margin-top:12px}
 .check input{margin-top:3px;accent-color:var(--accent)}
 .check small{color:var(--muted);display:block}
@@ -63,6 +65,20 @@ a{color:var(--accent2)}
 details summary{cursor:pointer;color:var(--muted);font-size:13px}
 pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;overflow:auto;background:var(--panel2);padding:10px;border-radius:10px}
 .hidden{display:none}
+.tabs{display:flex;gap:8px;margin-bottom:14px}
+.tabs button{flex:1;background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.tabs button.on{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#12060a;border-color:transparent}
+.drop{border:1.5px dashed var(--line);border-radius:14px;padding:22px 16px;text-align:center;background:var(--panel2);cursor:pointer}
+.drop.over{border-color:var(--accent);background:#221824}
+.drop strong{display:block;margin-bottom:4px}
+.drop small{color:var(--muted)}
+.modes{display:grid;gap:10px;grid-template-columns:1fr 1fr;margin-top:12px}
+.mode{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--panel2);cursor:pointer}
+.mode.on{border-color:var(--accent)}
+.mode b{display:block;margin-bottom:4px}
+.mode small{color:var(--muted)}
+.hint{font-size:12.5px;color:var(--muted);margin-top:8px}
+@media (max-width:640px){.modes{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -73,23 +89,71 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
   </header>
 
   <div class="card">
-    <h2>1 · Paste a YouTube link</h2>
-    <label for="url">YouTube video URL</label>
-    <input type="text" id="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
-    <div class="row">
-      <div><label for="niche">Niche / keywords (optional)</label><input type="text" id="niche" placeholder="e.g. personal finance, fitness"></div>
-      <div><label for="num">Number of clips</label><input type="number" id="num" value="3" min="1" max="8"></div>
-      <div><label for="minl">Min length (s)</label><input type="number" id="minl" value="20" min="8" max="90"></div>
-      <div><label for="maxl">Max length (s)</label><input type="number" id="maxl" value="60" min="15" max="180"></div>
-      <div><label for="reframe">Reframe to 9:16</label>
-        <select id="reframe"><option value="smart">Smart (follow faces)</option><option value="fill">Centre crop</option><option value="blur">Blurred background</option></select></div>
-      <div><label for="lang">Spoken language (optional)</label><input type="text" id="lang" placeholder="auto  ·  en, hi…" maxlength="8"></div>
-      <div><label for="music">Background music</label>
-        <select id="music"><option value="">None</option></select></div>
+    <h2>1 · Choose a source</h2>
+    <div class="tabs">
+      <button type="button" id="tabYt" class="on">YouTube URL</button>
+      <button type="button" id="tabUp">Upload Raw Video</button>
     </div>
-    <label class="check"><input type="checkbox" id="tighten" checked><span>Tighten pacing<small>Cuts silences and filler words (um, uh) for a punchier flow.</small></span></label>
-    <label class="check"><input type="checkbox" id="zoom" checked><span>Punch-in zooms<small>Alternates close-ups and wide shots so the video never feels static.</small></span></label>
-    <label class="check"><input type="checkbox" id="pbar" checked><span>Progress bar<small>A thin bar that keeps people watching to the end.</small></span></label>
+
+    <div id="ytPane">
+      <label for="url">YouTube video URL</label>
+      <input type="text" id="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
+    </div>
+
+    <div id="upPane" class="hidden">
+      <div class="drop" id="drop">
+        <strong>Drop a video here, or click to browse</strong>
+        <small>MP4, MOV, MKV, WEBM or M4V</small>
+        <div class="msg" id="fileName">No file selected</div>
+      </div>
+      <input type="file" id="file" accept=".mp4,.mov,.mkv,.webm,.m4v,video/mp4,video/quicktime,video/webm,video/x-matroska" class="hidden">
+      <div class="bar hidden" id="upBarWrap" style="margin-top:10px"><i id="upBar" style="width:0"></i></div>
+      <div class="msg" id="upMsg"></div>
+      <div class="hint" id="upLimit"></div>
+      <div class="modes">
+        <div class="mode on" data-mode="full" id="modeFull"><b>Full Reel Edit</b><small>Edit the whole video into one polished 9:16 Reel.</small></div>
+        <div class="mode" data-mode="highlights" id="modeHi"><b>Highlight Clips</b><small>Find 1–8 self-contained moments and render each as a Reel.</small></div>
+      </div>
+      <div id="fullOpts" class="row">
+        <div><label for="trimStart">Trim start (s, optional)</label><input type="number" id="trimStart" value="0" min="0" step="0.1"></div>
+        <div><label for="trimEnd">Trim end (s, optional)</label><input type="number" id="trimEnd" value="" min="0" step="0.1" placeholder="end of video"></div>
+        <div><label for="userHook">Hook override (optional)</label><input type="text" id="userHook" maxlength="120" placeholder="AI writes this if blank"></div>
+        <div><label for="userCaption">Caption override (optional)</label><input type="text" id="userCaption" maxlength="2200" placeholder="AI writes this if blank"></div>
+        <div><label for="userTags">Hashtags override (optional)</label><input type="text" id="userTags" placeholder="#money #tips"></div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div><label for="niche">Niche / keywords (optional)</label><input type="text" id="niche" placeholder="finance, fitness…"></div>
+      <div id="numWrap"><label for="num">Number of clips</label><input type="number" id="num" value="3" min="1" max="8"></div>
+      <div id="minWrap"><label for="minl">Min length (s)</label><input type="number" id="minl" value="20" min="8" max="90"></div>
+      <div id="maxWrap"><label for="maxl">Max length (s)</label><input type="number" id="maxl" value="60" min="15" max="180"></div>
+      <div><label for="lang">Spoken language (optional)</label><input type="text" id="lang" placeholder="auto  ·  en, hi…" maxlength="8"></div>
+    </div>
+
+    <label for="style" style="margin-top:14px">Edit instructions / style prompt (optional)</label>
+    <textarea id="style" maxlength="1000" placeholder="e.g. snappy pacing, punchy curiosity hook, casual Hinglish caption, no zooms"></textarea>
+
+    <details style="margin-top:14px" open>
+      <summary>Editing controls</summary>
+      <div class="row">
+        <div><label for="reframe">Reframe to 9:16</label>
+          <select id="reframe"><option value="smart">Smart (faces)</option><option value="fill">Centre crop</option><option value="blur">Blurred background</option></select></div>
+        <div><label for="gap">Silence threshold (s)</label><input type="number" id="gap" value="0.45" min="0.15" max="2" step="0.05"></div>
+        <div><label for="music">Background music</label>
+          <select id="music"><option value="">None</option></select></div>
+        <div><label for="mvol">Music volume</label><input type="range" id="mvol" min="0" max="100" value="28"><div class="hint" id="mvolLbl">28%</div></div>
+        <div><label for="capColor">Caption highlight</label><input type="color" id="capColor" value="#ffd600"></div>
+        <div><label for="capSize">Caption font size</label><input type="number" id="capSize" value="80" min="40" max="140"></div>
+        <div><label for="capPos">Caption height</label><input type="range" id="capPos" min="120" max="900" value="430"><div class="hint" id="capPosLbl">430 (higher = further up)</div></div>
+      </div>
+      <label class="check"><input type="checkbox" id="tighten" checked><span>Jump cuts / silence removal<small>Cuts silences longer than the threshold and filler words (um, uh).</small></span></label>
+      <label class="check"><input type="checkbox" id="zoom" checked><span>Punch-in zooms<small>Alternates close-ups and wide shots so the video never feels static.</small></span></label>
+      <label class="check"><input type="checkbox" id="captions" checked><span>Karaoke captions<small>Word-by-word captions with the active word highlighted.</small></span></label>
+      <label class="check"><input type="checkbox" id="hookOn" checked><span>Hook overlay<small>Shows the on-screen hook over the first 3 seconds.</small></span></label>
+      <label class="check"><input type="checkbox" id="pbar" checked><span>Progress bar<small>A thin bar that keeps people watching to the end.</small></span></label>
+    </details>
+
     <label class="check"><input type="checkbox" id="rights"><span>I own this video or have permission to reuse it on Instagram.<small>Reposting other people's content can get your account struck. Use your own or licensed videos.</small></span></label>
     <label class="check"><input type="checkbox" id="auto"><span>Auto-post the top-scoring clip to Instagram when ready<small>Otherwise you review every clip first (recommended).</small></span></label>
     <button class="big" id="go">Generate Reels</button>
@@ -122,29 +186,40 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 
 <script>
 const $ = id => document.getElementById(id);
-const STAGES = [["download","Download"],["transcribe","Transcribe"],["research","Trend research"],["select","Pick clips"],["render","Render"],["ready","Ready"]];
+const YT_STAGES = [["download","Download"],["transcribe","Transcribe"],["research","Trend research"],["select","Pick clips"],["render","Render"],["ready","Ready"]];
+const UP_STAGES = [["upload","Upload"],["transcribe","Transcribe"],["research","Trend research"],["select","Prepare"],["render","Render"],["ready","Ready"]];
+const ALLOWED = [".mp4",".mov",".mkv",".webm",".m4v"];
 let health = {}, currentJob = null, timer = null, lastSig = "";
+let sourceMode = "youtube", editMode = "full", pickedFile = null;
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const localHost = ["localhost","127.0.0.1"].includes(location.hostname);
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
+  const headers = Object.assign({"Content-Type": "application/json"}, opts.headers || {});
+  const r = await fetch(path, {...opts, headers});
   let data = {};
   try { data = await r.json(); } catch (e) {}
   if (r.status === 401 && location.pathname !== "/login") { location.href = "/login"; throw new Error("Please sign in."); }
+  if (r.status === 413) throw new Error(data.detail || "This upload is too large for the gateway. Use a smaller file, or run ReelForge locally.");
   if (!r.ok) throw new Error(data.detail || ("Request failed (" + r.status + ")"));
   return data;
 }
 
 function chip(label, value, level) { return `<span class="chip ${level}">${esc(label)} <b>${esc(value)}</b></span>`; }
 
+function musicOptions(selected) {
+  const tracks = health.music_tracks || [];
+  const cur = selected || "";
+  if (!tracks.length) return '<option value="">None</option>';
+  const items = [["", "None"], ["auto", "Auto (pick a track)"], ...tracks.map(t => [t, t])];
+  return items.map(([v, label]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`).join("");
+}
+
 async function loadHealth() {
   health = await api("/api/health");
   if (health.password_protected) $("logout").style.display = "";
-  const tracks = health.music_tracks || [];
-  $("music").innerHTML = tracks.length
-    ? '<option value="">None</option><option value="auto">Auto (pick a track)</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("")
-    : '<option value="">None (add tracks, see README)</option>';
+  $("music").innerHTML = musicOptions("");
   const llm = health.llm_provider === "none" ? ["none (basic mode)", "warn"] : [health.llm_provider, "ok"];
   $("chips").innerHTML =
     chip("FFmpeg", health.ffmpeg ? "ok" : "missing", health.ffmpeg ? "ok" : "bad") +
@@ -152,30 +227,135 @@ async function loadHealth() {
     chip("AI clips", llm[0], llm[1]) +
     chip("Trends", health.trends_geo, "ok") +
     chip("Instagram", health.instagram ? "connected" : "not connected", health.instagram ? "ok" : "warn");
+  const localMb = health.max_upload_mb || 2048;
+  const gwMb = health.gateway_upload_mb || 100;
+  $("upLimit").textContent = localHost
+    ? `Local upload limit: ${localMb} MB.`
+    : `Gateway upload limit: ${gwMb} MB on Cloudflare Free/Pro (200 MB Business). Larger files: run ReelForge locally.`;
 }
 
 async function loadHist() {
   const list = await api("/api/jobs");
   if (!list.length) return;
   $("hist").innerHTML = list.map(j =>
-    `<button data-job="${j.id}"><span>${esc(j.title || j.url)}</span><small>${esc(j.status)} · ${j.clips} clips</small></button>`).join("");
+    `<button data-job="${j.id}"><span>${esc(j.title || j.filename || j.url)}</span><small>${esc(j.status)} · ${j.clips} clips</small></button>`).join("");
 }
 $("hist").addEventListener("click", e => {
   const b = e.target.closest("[data-job]");
   if (b) open(b.dataset.job);
 });
 
+function setSource(mode) {
+  sourceMode = mode;
+  $("tabYt").classList.toggle("on", mode === "youtube");
+  $("tabUp").classList.toggle("on", mode === "upload");
+  $("ytPane").classList.toggle("hidden", mode !== "youtube");
+  $("upPane").classList.toggle("hidden", mode !== "upload");
+  syncModeUi();
+}
+function setEditMode(mode) {
+  editMode = mode;
+  $("modeFull").classList.toggle("on", mode === "full");
+  $("modeHi").classList.toggle("on", mode === "highlights");
+  syncModeUi();
+}
+function syncModeUi() {
+  const highlights = sourceMode === "youtube" || editMode === "highlights";
+  $("numWrap").classList.toggle("hidden", !highlights);
+  $("minWrap").classList.toggle("hidden", !highlights);
+  $("maxWrap").classList.toggle("hidden", !highlights);
+  $("fullOpts").classList.toggle("hidden", sourceMode !== "upload" || editMode !== "full");
+}
+$("tabYt").onclick = () => setSource("youtube");
+$("tabUp").onclick = () => setSource("upload");
+$("modeFull").onclick = () => setEditMode("full");
+$("modeHi").onclick = () => setEditMode("highlights");
+$("mvol").oninput = () => { $("mvolLbl").textContent = $("mvol").value + "%"; };
+$("capPos").oninput = () => { $("capPosLbl").textContent = $("capPos").value + " (higher = further up)"; };
+
+function setFile(file) {
+  $("formErr").textContent = "";
+  if (!file) return;
+  const ext = "." + (file.name.split(".").pop() || "").toLowerCase();
+  if (!ALLOWED.includes(ext)) { $("formErr").textContent = "Please upload an MP4, MOV, MKV, WEBM or M4V file."; return; }
+  const limitMb = localHost ? (health.max_upload_mb || 2048) : (health.gateway_upload_mb || 100);
+  if (file.size > limitMb * 1024 * 1024) {
+    $("formErr").textContent = `This file is ${(file.size/1024/1024).toFixed(1)} MB. The limit here is ${limitMb} MB.`;
+    return;
+  }
+  pickedFile = file;
+  $("fileName").textContent = file.name + " · " + (file.size/1024/1024).toFixed(1) + " MB";
+}
+$("drop").onclick = () => $("file").click();
+$("file").onchange = () => setFile($("file").files[0]);
+["dragenter","dragover"].forEach(ev => $("drop").addEventListener(ev, e => { e.preventDefault(); $("drop").classList.add("over"); }));
+["dragleave","drop"].forEach(ev => $("drop").addEventListener(ev, e => { e.preventDefault(); $("drop").classList.remove("over"); }));
+$("drop").addEventListener("drop", e => setFile(e.dataTransfer.files[0]));
+
+function collectControls() {
+  return {
+    niche: $("niche").value.trim(),
+    num_clips: +$("num").value, min_len: +$("minl").value, max_len: +$("maxl").value,
+    reframe: $("reframe").value, language: $("lang").value.trim(),
+    auto_publish: $("auto").checked, rights_confirmed: $("rights").checked,
+    tighten: $("tighten").checked, zoom: $("zoom").checked, progress_bar: $("pbar").checked,
+    music: $("music").value, silence_gap: +$("gap").value,
+    captions: $("captions").checked, caption_color: $("capColor").value,
+    caption_size: +$("capSize").value, caption_margin_v: +$("capPos").value,
+    hook_overlay: $("hookOn").checked, music_volume: (+$("mvol").value) / 100,
+    style_prompt: $("style").value.trim()
+  };
+}
+
+function uploadWithProgress(form) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/jobs/upload");
+    xhr.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      const pct = Math.round(e.loaded / e.total * 100);
+      $("upBarWrap").classList.remove("hidden");
+      $("upBar").style.width = pct + "%";
+      $("upMsg").textContent = "Uploading… " + pct + "%";
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (e) {}
+      if (xhr.status === 401) { location.href = "/login"; reject(new Error("Please sign in.")); return; }
+      if (xhr.status === 413) { reject(new Error(data.detail || "This upload is too large for the gateway. Use a smaller file, or run ReelForge locally.")); return; }
+      if (xhr.status < 200 || xhr.status >= 300) { reject(new Error(data.detail || ("Upload failed (" + xhr.status + ")"))); return; }
+      resolve(data);
+    };
+    xhr.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
+    xhr.send(form);
+  });
+}
+
 $("go").onclick = async () => {
   $("formErr").textContent = "";
   $("go").disabled = true;
   try {
-    const res = await api("/api/jobs", {method: "POST", body: JSON.stringify({
-      url: $("url").value.trim(), niche: $("niche").value.trim(),
-      num_clips: +$("num").value, min_len: +$("minl").value, max_len: +$("maxl").value,
-      reframe: $("reframe").value, language: $("lang").value.trim(),
-      auto_publish: $("auto").checked, rights_confirmed: $("rights").checked,
-      tighten: $("tighten").checked, zoom: $("zoom").checked, progress_bar: $("pbar").checked, music: $("music").value})});
-    open(res.id);
+    const controls = collectControls();
+    if (sourceMode === "youtube") {
+      const res = await api("/api/jobs", {method: "POST", body: JSON.stringify({url: $("url").value.trim(), ...controls})});
+      open(res.id);
+    } else {
+      if (!pickedFile) throw new Error("Choose a video file to upload.");
+      if (!controls.rights_confirmed) throw new Error("Please confirm you own this video or have permission to reuse it.");
+      const form = new FormData();
+      form.append("file", pickedFile, pickedFile.name);
+      Object.entries(controls).forEach(([k, v]) => form.append(k, typeof v === "boolean" ? String(v) : String(v ?? "")));
+      form.append("edit_mode", editMode);
+      form.append("trim_start", $("trimStart").value || "0");
+      form.append("trim_end", $("trimEnd").value || "0");
+      form.append("hook", $("userHook").value.trim());
+      form.append("caption", $("userCaption").value.trim());
+      form.append("hashtags", $("userTags").value.trim());
+      $("upMsg").textContent = "Starting upload…";
+      const res = await uploadWithProgress(form);
+      $("upMsg").textContent = "Upload complete. Processing…";
+      open(res.id);
+    }
   } catch (e) { $("formErr").textContent = e.message; }
   $("go").disabled = false;
 };
@@ -200,9 +380,10 @@ async function poll() {
 }
 
 function renderJob(job) {
-  $("jobTitle").textContent = job.meta.title || job.url;
-  const idx = STAGES.findIndex(s => s[0] === job.stage);
-  $("steps").innerHTML = STAGES.map((s, i) => {
+  $("jobTitle").textContent = job.meta.title || job.filename || job.url;
+  const stages = job.source === "upload" ? UP_STAGES : YT_STAGES;
+  const idx = stages.findIndex(s => s[0] === job.stage);
+  $("steps").innerHTML = stages.map((s, i) => {
     let cls = "";
     if (job.status === "error" && i === idx) cls = "fail";
     else if (i < idx || job.stage === "ready") cls = "done";
@@ -219,13 +400,15 @@ function renderJob(job) {
   $("trendTags").innerHTML = tags.map(t => `<span class="tag">${esc(t)}</span>`).join("");
 
   $("clipsCard").classList.toggle("hidden", !job.clips.length);
-  const sig = job.clips.map(c => [c.id, c.status, c.hook, (c.publish || {}).status, (c.publish || {}).permalink].join("|")).join(";");
+  const sig = job.clips.map(c => [c.id, c.status, c.hook, (c.publish || {}).status, (c.publish || {}).permalink, JSON.stringify(c.edit_options || {})].join("|")).join(";");
   if (sig !== lastSig) { lastSig = sig; renderClips(job); }
 }
 
 function renderClips(job) {
   $("grid").innerHTML = job.clips.map(c => {
     const p = c.publish || {};
+    const eo = Object.assign({tighten:true, zoom:true, progress_bar:true, captions:true, hook_overlay:true, reframe:"smart",
+      silence_gap:0.45, caption_color:"#FFD600", caption_size:80, caption_margin_v:430, music:"", music_volume:0.28}, job.options || {}, c.edit_options || {});
     const ready = c.status === "ready";
     let pub = "";
     if (p.status === "published") pub = `<div class="pub ok">✅ Posted${p.permalink ? ` · <a href="${esc(p.permalink)}" target="_blank" rel="noopener">view on Instagram</a>` : ""}</div>`;
@@ -236,15 +419,33 @@ function renderClips(job) {
       ? `<video controls playsinline preload="metadata" poster="/media/${job.id}/${c.id}.jpg" src="/media/${job.id}/${c.id}.mp4"></video>`
       : `<span>${c.status === "error" ? "Render failed" : "Rendering…"}</span>`;
     const locked = p.status === "published" || p.status === "publishing";
+    const dis = locked ? "disabled" : "";
     return `<div class="clip" data-clip="${c.id}">
       <div class="vid"><span class="score">🔥 ${c.score}</span>${media}</div>
       <div class="cbody">
         <div class="why"><b>${Math.round(c.duration)}s</b>${c.edit && c.edit.cut_seconds > 0.5 ? ` (${c.edit.cut_seconds.toFixed(1)}s of pauses cut)` : ""} · ${esc(c.reason)}${c.trend_angle ? `<br><b>Trend angle:</b> ${esc(c.trend_angle)}` : ""}</div>
         <div><label>On-screen hook (first 3 seconds)</label>
-          <div style="display:flex;gap:6px"><input type="text" data-f="hook" value="${esc(c.hook)}" maxlength="120" ${locked ? "disabled" : ""}>
-          <button class="ghost" data-act="rerender" ${locked || c.status === "rendering" ? "disabled" : ""}>Re-render</button></div></div>
-        <div><label>Caption</label><textarea data-f="caption" ${locked ? "disabled" : ""}>${esc(c.caption)}</textarea></div>
-        <div><label>Hashtags</label><input type="text" data-f="hashtags" value="${esc((c.hashtags || []).join(" "))}" ${locked ? "disabled" : ""}></div>
+          <input type="text" data-f="hook" value="${esc(c.hook)}" maxlength="120" ${dis}></div>
+        <div><label>Caption</label><textarea data-f="caption" ${dis}>${esc(c.caption)}</textarea></div>
+        <div><label>Hashtags</label><input type="text" data-f="hashtags" value="${esc((c.hashtags || []).join(" "))}" ${dis}></div>
+        <details>
+          <summary>Editing controls</summary>
+          <div class="row">
+            <div><label>Reframe</label><select data-f="reframe" ${dis}><option value="smart"${eo.reframe==="smart"?" selected":""}>Smart</option><option value="fill"${eo.reframe==="fill"?" selected":""}>Centre crop</option><option value="blur"${eo.reframe==="blur"?" selected":""}>Blur</option></select></div>
+            <div><label>Silence (s)</label><input type="number" data-f="silence_gap" value="${esc(eo.silence_gap)}" min="0.15" max="2" step="0.05" ${dis}></div>
+            <div><label>Music</label><select data-f="music" ${dis}>${musicOptions(eo.music)}</select></div>
+            <div><label>Music volume</label><input type="number" data-f="music_volume" value="${esc(eo.music_volume)}" min="0" max="1" step="0.05" ${dis}></div>
+            <div><label>Caption colour</label><input type="color" data-f="caption_color" value="${esc(eo.caption_color || "#FFD600")}" ${dis}></div>
+            <div><label>Caption size</label><input type="number" data-f="caption_size" value="${esc(eo.caption_size)}" min="40" max="140" ${dis}></div>
+            <div><label>Caption height</label><input type="number" data-f="caption_margin_v" value="${esc(eo.caption_margin_v)}" min="120" max="900" ${dis}></div>
+          </div>
+          <label class="check"><input type="checkbox" data-f="tighten" ${eo.tighten?"checked":""} ${dis}> Jump cuts</label>
+          <label class="check"><input type="checkbox" data-f="zoom" ${eo.zoom?"checked":""} ${dis}> Punch-in zooms</label>
+          <label class="check"><input type="checkbox" data-f="captions" ${eo.captions?"checked":""} ${dis}> Karaoke captions</label>
+          <label class="check"><input type="checkbox" data-f="hook_overlay" ${eo.hook_overlay?"checked":""} ${dis}> Hook overlay</label>
+          <label class="check"><input type="checkbox" data-f="progress_bar" ${eo.progress_bar?"checked":""} ${dis}> Progress bar</label>
+        </details>
+        <button class="ghost" data-act="rerender" ${locked || c.status === "rendering" ? "disabled" : ""}>Re-render</button>
         ${pub}
         <button data-act="post" ${(!ready || locked || !health.instagram) ? "disabled" : ""}>${health.instagram ? "Post to Instagram" : "Connect Instagram to post"}</button>
         ${ready ? `<a href="/media/${job.id}/${c.id}.mp4" download="reel-${c.id}.mp4" style="font-size:13px">Download MP4</a>` : ""}
@@ -252,10 +453,33 @@ function renderClips(job) {
   }).join("");
 }
 
+function clipPayload(card) {
+  const val = f => card.querySelector(`[data-f="${f}"]`);
+  const checked = f => !!(val(f) && val(f).checked);
+  return {
+    hook: val("hook").value,
+    caption: val("caption").value,
+    hashtags: val("hashtags").value.split(/\s+/).filter(Boolean),
+    reframe: val("reframe").value,
+    silence_gap: +val("silence_gap").value,
+    music: val("music").value,
+    music_volume: +val("music_volume").value,
+    caption_color: val("caption_color").value,
+    caption_size: +val("caption_size").value,
+    caption_margin_v: +val("caption_margin_v").value,
+    tighten: checked("tighten"),
+    zoom: checked("zoom"),
+    captions: checked("captions"),
+    hook_overlay: checked("hook_overlay"),
+    progress_bar: checked("progress_bar")
+  };
+}
+
 let saveT = {};
 $("grid").addEventListener("input", e => {
   const card = e.target.closest("[data-clip]"); const f = e.target.dataset.f;
   if (!card || !f || f === "hook") return;
+  if (!["caption","hashtags"].includes(f)) return;
   clearTimeout(saveT[card.dataset.clip + f]);
   saveT[card.dataset.clip + f] = setTimeout(() => save(card), 600);
 });
@@ -273,12 +497,13 @@ $("grid").addEventListener("click", async e => {
       await save(card);
       await api(`/api/jobs/${currentJob}/clips/${id}/publish`, {method: "POST"});
     } else if (btn.dataset.act === "rerender") {
-      await api(`/api/jobs/${currentJob}/clips/${id}/rerender`, {method: "POST", body: JSON.stringify({hook: card.querySelector('[data-f=hook]').value})});
+      await api(`/api/jobs/${currentJob}/clips/${id}/rerender`, {method: "POST", body: JSON.stringify(clipPayload(card))});
     }
     clearInterval(timer); poll(); timer = setInterval(poll, 2000);
   } catch (err) { alert(err.message); btn.disabled = false; }
 });
 
+syncModeUi();
 loadHealth().catch(() => {});
 loadHist().catch(() => {});
 </script>

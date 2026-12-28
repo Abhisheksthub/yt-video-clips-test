@@ -118,26 +118,70 @@ const offline = () =>
   json({ detail: "ReelForge isn't reachable. Start it on your PC (python run.py) and make sure cloudflared is running." }, 502);
 
 // ------------------------------------------------------------------- proxy
-const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "range", "if-range", "if-none-match", "if-modified-since"];
+// Incoming request bodies on workers.dev / a Cloudflare zone are capped by plan:
+// 100 MB Free/Pro, 200 MB Business, up to 5 GB Enterprise. Buffering the body
+// would also blow the Worker's 128 MB memory limit, so uploads are streamed.
+const FORWARD_REQUEST_HEADERS = [
+  "content-type", "accept", "range", "if-range", "if-none-match", "if-modified-since",
+];
 const FORWARD_RESPONSE_HEADERS = [
   "content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified", "content-disposition",
 ];
 
+function uploadLimitBytes(env) {
+  const mb = Number(env.GATEWAY_UPLOAD_MB || 100);
+  return (Number.isFinite(mb) && mb > 0 ? mb : 100) * 1024 * 1024;
+}
+
+function tooLarge(limit) {
+  const mb = Math.max(1, Math.round(limit / (1024 * 1024)));
+  return json({
+    detail: `This video is larger than the ${mb} MB Cloudflare gateway upload limit. Use a smaller file, raise GATEWAY_UPLOAD_MB if your plan allows it, or upload from the local app at http://127.0.0.1:8000.`,
+  }, 413);
+}
+
+function capUploadBody(body, limit, state) {
+  if (!body) return body;
+  let seen = 0;
+  return body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      seen += chunk.byteLength || chunk.length || 0;
+      if (seen > limit) {
+        state.overflow = true;
+        controller.error(new Error("upload too large"));
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+  }));
+}
+
 async function proxy(request, env, url) {
+  const uploadState = { overflow: false };
+  const isUpload = url.pathname === "/api/jobs/upload";
+  const limit = uploadLimitBytes(env);
+  if (isUpload) {
+    const len = Number(request.headers.get("content-length") || 0);
+    if (len > limit) return tooLarge(limit);
+  }
   const headers = new Headers({ "X-Origin-Secret": env.ORIGIN_SECRET });
   for (const h of FORWARD_REQUEST_HEADERS) {
     const v = request.headers.get(h);
     if (v) headers.set(h, v);
   }
   const init = { method: request.method, headers };
-  if (request.method !== "GET" && request.method !== "HEAD") init.body = await request.arrayBuffer();
+  // Stream the body through. Do not buffer with arrayBuffer(): large videos would exceed Worker memory.
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    init.body = isUpload ? capUploadBody(request.body, limit, uploadState) : request.body;
+  }
 
   let upstream;
   try {
     upstream = await env.ORIGIN.fetch(ORIGIN_BASE + url.pathname + url.search, init);
   } catch (err) {
-    return offline();
+    return uploadState.overflow ? tooLarge(limit) : offline();
   }
+  if (uploadState.overflow) return tooLarge(limit);
   const type = upstream.headers.get("content-type") || "";
   const gatewayError = (upstream.status >= 502 && upstream.status <= 504) || (upstream.status >= 520 && upstream.status <= 530);
   if (gatewayError && !type.includes("json")) return offline();

@@ -53,7 +53,10 @@ async function originFn(req) {
     if (req.headers.get(h)) headers[h] = req.headers.get(h);
   }
   const init = { method: req.method, headers };
-  if (req.method !== "GET" && req.method !== "HEAD") init.body = await req.arrayBuffer();
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    init.body = req.body;
+    init.duplex = "half";
+  }
   return fetch(`http://127.0.0.1:${PORT}${u.pathname}${u.search}`, init);
 }
 const indexHtml = readFileSync(join(root, "static", "index.html"));
@@ -119,6 +122,22 @@ check(r.status === 400 && /permission/.test(body.detail), "POST passes through a
 
 r = await req("/api/jobs", { method: "POST", headers: { ...auth, Origin: "null", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: "{}" });
 check(r.status !== 403 || !(await r.text()).includes("Cross-site"), "API POST with Origin:null from same-origin is accepted");
+
+const small = makeWorker({ ...SECRETS, GATEWAY_UPLOAD_MB: "1" });
+const tooBig = await small.dispatchFetch(BASE + "/api/jobs/upload", {
+  method: "POST", redirect: "manual",
+  headers: { ...auth, Origin: BASE, "Content-Type": "application/octet-stream" },
+  body: "x".repeat(2 * 1024 * 1024),
+});
+const tooBigBody = await tooBig.json();
+check(tooBig.status === 413 && /1 MB/.test(tooBigBody.detail), "gateway rejects uploads over the configured body limit");
+try { await small.dispose(); } catch {}
+
+const boundary = "----rfupload";
+const uploadBody = `--${boundary}\r\nContent-Disposition: form-data; name="rights_confirmed"\r\n\r\nfalse\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\nfake\r\n--${boundary}--\r\n`;
+r = await req("/api/jobs/upload", { method: "POST", headers: { ...auth, Origin: BASE, "Content-Type": `multipart/form-data; boundary=${boundary}` }, body: uploadBody });
+const uploadRes = await r.json();
+check(r.status === 400 && /permission/.test(uploadRes.detail), "upload route is forwarded and backend validation returns intact");
 
 r = await req(`/media/${jobId}/${clipId}.mp4`, { headers: { ...auth, Range: "bytes=10-109" } });
 const buf = Buffer.from(await r.arrayBuffer());

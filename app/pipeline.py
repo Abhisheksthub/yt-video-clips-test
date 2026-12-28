@@ -1,4 +1,4 @@
-"""Orchestrates: download -> transcribe -> trend research -> clip selection -> render -> (publish)."""
+"""Orchestrates: download/upload -> transcribe -> trend research -> clip selection -> render -> (publish)."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import clipper, downloader, editor, instagram, jobs, render, transcribe, trends
+from . import clipper, downloader, editor, instagram, jobs, render, style, transcribe, trends, upload
 from .config import settings
 
 logger = logging.getLogger("reelforge")
@@ -38,19 +38,54 @@ def run_job(job_id: str, source_path: str | None = None) -> None:
         jobs.update(job_id, status="error", error=str(exc)[:800], message="Failed")
 
 
+def _trim_window(opts: dict, duration: float) -> tuple[float, float]:
+    start = max(0.0, float(opts.get("trim_start") or 0))
+    raw_end = opts.get("trim_end")
+    end = float(raw_end) if raw_end not in (None, "", 0, 0.0) else duration
+    end = min(max(end, 0.0), duration)
+    start = min(start, duration)
+    if end - start < 3:
+        raise RuntimeError("The trimmed video is shorter than 3 seconds. Widen the trim range.")
+    return round(start, 3), round(end, 3)
+
+
+def _clip_edit_options(opts: dict) -> dict:
+    keys = (
+        "tighten", "zoom", "progress_bar", "music", "silence_gap", "reframe",
+        "captions", "caption_color", "caption_size", "caption_margin_v",
+        "hook_overlay", "music_volume",
+    )
+    return {k: opts[k] for k in keys if k in opts}
+
+
 def _run(job_id: str, source_path: str | None) -> None:
     job = jobs.get_job(job_id)
-    opts = job["options"]
+    opts = style.apply_style_overrides(job["options"], job["options"].get("style_prompt", ""))
+    if opts != job["options"]:
+        jobs.update(job_id, options=opts)
+        jobs.log(job_id, "Applied clear requests from the edit / style instructions.")
     wd = jobs.job_dir(job_id)
     jobs.update(job_id, status="running")
 
-    # 1. download -------------------------------------------------------
-    _stage(job_id, "download", 2, "Downloading video…")
-    if source_path:
-        src = Path(source_path)
-        meta = {"title": src.stem, "description": "", "channel": "", "tags": [],
-                "duration": render.probe(src)["duration"]}
+    # 1. download or use the uploaded file --------------------------------
+    uploaded = job.get("source") == "upload" or bool(source_path)
+    if uploaded:
+        _stage(job_id, "upload", 2, "Preparing uploaded video…")
+        src = Path(source_path) if source_path else upload.find_source(wd)
+        if not src or not src.exists():
+            raise RuntimeError("Uploaded video file is missing.")
+        info = render.probe(src)
+        if info["duration"] > settings.max_source_minutes * 60:
+            raise RuntimeError(
+                f"Video is {int(info['duration'] // 60)} min long; the limit is {settings.max_source_minutes} min "
+                "(change MAX_SOURCE_MINUTES in .env)."
+            )
+        title = job.get("filename") or src.stem
+        meta = {"title": Path(title).stem, "description": "", "channel": "", "tags": [],
+                "duration": info["duration"]}
+        jobs.update(job_id, progress=18)
     else:
+        _stage(job_id, "download", 2, "Downloading video…")
         meta, src = downloader.download(job["url"], wd, _ticker(job_id, 2, 20))
     meta["source_file"] = str(src)
     jobs.update(job_id, meta=meta)
@@ -69,17 +104,41 @@ def _run(job_id: str, source_path: str | None) -> None:
     jobs.update(job_id, trends=trend_list[:15], news=news)
     jobs.log(job_id, f"Trends: {len(trend_list)} trending searches, {len(news)} related headlines")
 
-    # 4. pick clips -----------------------------------------------------
-    _stage(job_id, "select", 56, "Finding the most viral moments and writing hooks…")
-    picked = clipper.select_clips(transcript, meta, trend_list, news, opts, lambda m: jobs.log(job_id, m))
-    if not picked:
-        raise RuntimeError("Could not find any suitable clips in this video.")
+    # 4. pick clips or package the full video ---------------------------
+    edit_mode = opts.get("edit_mode") or "highlights"
+    if edit_mode == "full":
+        _stage(job_id, "select", 56, "Writing the hook, caption and hashtags for the full Reel…")
+        start, end = _trim_window(opts, float(meta["duration"]))
+        copy = clipper.write_full_copy(transcript, meta, trend_list, news, opts, lambda m: jobs.log(job_id, m))
+        picked = [{
+            "start": start,
+            "end": end,
+            "duration": round(end - start, 2),
+            "score": copy.get("score", 70),
+            "hook": copy.get("hook", ""),
+            "title": copy.get("title", meta.get("title", "")),
+            "caption": copy.get("caption", ""),
+            "hashtags": copy.get("hashtags", []),
+            "reason": copy.get("reason", "Full-video Reel edit."),
+            "trend_angle": copy.get("trend_angle", ""),
+            "source": copy.get("source", "full"),
+        }]
+    else:
+        _stage(job_id, "select", 56, "Finding the most viral moments and writing hooks…")
+        picked = clipper.select_clips(transcript, meta, trend_list, news, opts, lambda m: jobs.log(job_id, m))
+        if not picked:
+            raise RuntimeError("Could not find any suitable clips in this video.")
+
     clips = []
+    edit_opts = _clip_edit_options(opts)
     for c in picked:
-        c.update({"id": jobs.new_id(), "status": "queued", "error": "", "video": False, "publish": {}})
+        c.update({
+            "id": jobs.new_id(), "status": "queued", "error": "", "video": False, "publish": {},
+            "edit_options": dict(edit_opts),
+        })
         clips.append(c)
     jobs.set_clips(job_id, clips)
-    jobs.log(job_id, f"Selected {len(clips)} clips")
+    jobs.log(job_id, f"Selected {len(clips)} clip(s)")
 
     # 5. render ---------------------------------------------------------
     for i, clip in enumerate(clips):
@@ -110,10 +169,12 @@ def render_one(job_id: str, clip_id: str) -> None:
         transcript = json.loads((wd / "transcript.json").read_text(encoding="utf-8"))
         words = render.clip_words(transcript["segments"], clip["start"], clip["end"])
         src = Path(job["meta"]["source_file"])
-        edit = editor.options_from_job(job["options"])
+        opts = {**job["options"], **(clip.get("edit_options") or {})}
+        edit = editor.options_from_job(opts)
         music = render.resolve_music(edit.music, clip_id)
+        hook = clip.get("hook") or ""
         res = render.render_clip(src, wd / "clips" / f"{clip_id}.mp4", clip["start"], clip["end"],
-                                 words, clip["hook"], job["options"].get("reframe", "smart"), edit, music)
+                                 words, hook, opts.get("reframe", "smart"), edit, music)
         jobs.update_clip(job_id, clip_id, status="ready", video=True, duration=res["duration"],
                          edit={"shots": res["shots"], "cut_seconds": res["cuts"], "music": music.name if music else ""})
     except Exception as exc:

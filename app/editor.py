@@ -23,6 +23,12 @@ class EditOptions:
     gap: float = 0.45           # silence longer than this is cut (seconds)
     pad: float = 0.07           # breathing room kept around speech
     max_shot: float = 5.0       # longest stretch before the zoom level changes
+    captions: bool = True       # karaoke word-by-word captions
+    caption_color: str = "#FFD600"
+    caption_size: int = 80
+    caption_margin_v: int = 430  # ASS MarginV: larger = higher on the 9:16 frame
+    hook_overlay: bool = True
+    music_volume: float = 0.28
 
 
 @dataclass
@@ -36,6 +42,14 @@ class Shot:
         return self.end - self.start
 
 
+def _clamp(value, lo, hi, default):
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
 def options_from_job(opts: dict) -> EditOptions:
     """Job options may predate editing (old jobs) so every key falls back to a default."""
     return EditOptions(
@@ -43,6 +57,13 @@ def options_from_job(opts: dict) -> EditOptions:
         zoom=bool(opts.get("zoom", True)),
         progress_bar=bool(opts.get("progress_bar", True)),
         music=str(opts.get("music", "") or ""),
+        gap=_clamp(opts.get("silence_gap", 0.45), 0.15, 2.0, 0.45),
+        captions=bool(opts.get("captions", True)),
+        caption_color=str(opts.get("caption_color") or "#FFD600"),
+        caption_size=int(_clamp(opts.get("caption_size", 80), 40, 140, 80)),
+        caption_margin_v=int(_clamp(opts.get("caption_margin_v", 430), 120, 900, 430)),
+        hook_overlay=bool(opts.get("hook_overlay", True)),
+        music_volume=_clamp(opts.get("music_volume", 0.28), 0.0, 1.0, 0.28),
     )
 
 
