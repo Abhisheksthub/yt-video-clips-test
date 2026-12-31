@@ -41,7 +41,7 @@ button:disabled{opacity:.45}
 <div class="wrap">
   <header>
     <div class="logo">Reel<span>Forge</span> · Edit Studio</div>
-    <a href="/">Back to clips</a>
+    <a href="/#/edit">Back to Edit Studio</a>
   </header>
   <div class="layout">
     <div class="card">
@@ -50,7 +50,7 @@ button:disabled{opacity:.45}
         <button class="ghost" id="showPrev" type="button">Previous render</button>
         <button class="ghost" id="showCurr" type="button">Current render</button>
       </div>
-      <a id="download" href="#">Download MP4</a>
+      <a id="savedLink" href="/#/saved">Saved ✓ — view in Saved Videos</a>
       <p class="msg" id="status"></p>
       <div class="err" id="err"></div>
     </div>
@@ -193,7 +193,6 @@ async function load() {
   $("presets").innerHTML = Object.entries(presets).map(([k, label]) => `<button class="ghost" data-preset="${k}" type="button">${label}</button>`).join("");
   fill(data.plan);
   $("player").src = `/media/${jobId}/${clipId}.mp4`;
-  $("download").href = `/media/${jobId}/${clipId}.mp4`;
   $("showPrev").disabled = !data.has_previous;
   $("sfxPreview").innerHTML = (data.sfx || []).map(n => `<button class="ghost" data-sfx="${n}" type="button">${n}</button>`).join("");
   $("status").textContent = data.clip.status === "rendering" ? "Rendering…" : "Ready to edit";
@@ -236,7 +235,7 @@ $("render").onclick = async () => {
       if (clip.status === "error") $("err").textContent = clip.error || "Render failed";
       else {
         $("player").src = `/media/${jobId}/${clipId}.mp4?t=` + Date.now();
-        $("status").textContent = "Render finished.";
+        $("status").textContent = "Render finished. Saved ✓ — view in Saved Videos.";
         $("showPrev").disabled = false;
       }
     }, 1500);

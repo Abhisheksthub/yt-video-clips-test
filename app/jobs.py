@@ -69,22 +69,26 @@ def get_job(job_id: str) -> dict | None:
         return copy.deepcopy(job) if job else None
 
 
-def list_jobs() -> list[dict]:
+def list_all_jobs() -> list[dict]:
     with _lock:
-        items = sorted(_jobs.values(), key=lambda j: j["created"], reverse=True)
-        return [
-            {
-                "id": j["id"],
-                "url": j["url"],
-                "source": j.get("source", "youtube"),
-                "filename": j.get("filename", ""),
-                "title": j.get("meta", {}).get("title", "") or j.get("filename", ""),
-                "status": j["status"],
-                "clips": len(j["clips"]),
-                "created": j["created"],
-            }
-            for j in items[:30]
-        ]
+        return [copy.deepcopy(j) for j in sorted(_jobs.values(), key=lambda j: j["created"], reverse=True)]
+
+
+def list_jobs() -> list[dict]:
+    items = list_all_jobs()
+    return [
+        {
+            "id": j["id"],
+            "url": j["url"],
+            "source": j.get("source", "youtube"),
+            "filename": j.get("filename", ""),
+            "title": j.get("meta", {}).get("title", "") or j.get("filename", ""),
+            "status": j["status"],
+            "clips": len(j["clips"]),
+            "created": j["created"],
+        }
+        for j in items[:30]
+    ]
 
 
 def update(job_id: str, **fields) -> None:

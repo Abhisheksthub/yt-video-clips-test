@@ -6,7 +6,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import broll, clipper, downloader, editor, instagram, jobs, render, studio, style, transcribe, trends, upload
+from . import broll, clipper, downloader, editor, instagram, jobs, library, render, studio, style, transcribe, trends, upload
 from .config import settings
 
 logger = logging.getLogger("reelforge")
@@ -218,6 +218,9 @@ def render_one(job_id: str, clip_id: str, plan: dict | None = None, use_studio: 
         jobs.update_clip(job_id, clip_id, status="ready", video=True, duration=res["duration"],
                          studio=bool(studio_plan),
                          edit={"shots": res["shots"], "cut_seconds": res["cuts"], "music": music.name if music else ""})
+        job = jobs.get_job(job_id)
+        clip = next(c for c in job["clips"] if c["id"] == clip_id)
+        library.upsert_from_clip(job, clip, studio=bool(studio_plan))
     except Exception as exc:
         logger.exception("Render failed for %s/%s", job_id, clip_id)
         jobs.update_clip(job_id, clip_id, status="error", error=str(exc)[-500:])
@@ -225,6 +228,42 @@ def render_one(job_id: str, clip_id: str, plan: dict | None = None, use_studio: 
 
 def start_publish(job_id: str, clip_id: str) -> None:
     jobs.update_clip(job_id, clip_id, publish={"status": "publishing", "error": ""})
+    saved = library.find_by_clip(job_id, clip_id)
+    if saved:
+        library.record_post(saved["id"], "instagram", "publishing")
+
+
+def start_saved_publish(saved_id: str) -> None:
+    library.record_post(saved_id, "instagram", "publishing")
+
+
+def publish_saved(saved_id: str) -> None:
+    item = library.get(saved_id)
+    if not item:
+        return
+    path = library.video_path(saved_id)
+    caption = instagram.build_caption(item.get("caption") or "", item.get("hashtags") or [])
+    public_url = f"{settings.public_base_url}/media/saved/{saved_id}.mp4" if settings.public_base_url else None
+    job_id, clip_id = item.get("job_id") or "", item.get("clip_id") or ""
+    try:
+        def _log(msg: str) -> None:
+            if job_id and jobs.get_job(job_id):
+                jobs.log(job_id, f"[instagram] {msg}")
+
+        res = instagram.publish_reel(path, caption, public_url, log=_log)
+        library.record_post(saved_id, "instagram", "published",
+                            media_id=res["media_id"], permalink=res["permalink"] or "")
+        if job_id and clip_id and jobs.get_job(job_id):
+            jobs.update_clip(job_id, clip_id, publish={
+                "status": "published", "media_id": res["media_id"],
+                "permalink": res["permalink"], "at": time.time(), "error": "",
+            })
+            jobs.log(job_id, f"Published saved video {saved_id} to Instagram: {res['permalink'] or res['media_id']}")
+    except Exception as exc:
+        library.record_post(saved_id, "instagram", "error", error=str(exc)[:500])
+        if job_id and clip_id and jobs.get_job(job_id):
+            jobs.update_clip(job_id, clip_id, publish={"status": "error", "error": str(exc)[:500]})
+            jobs.log(job_id, f"Instagram publish failed: {exc}")
 
 
 def publish_clip(job_id: str, clip_id: str) -> None:
@@ -240,7 +279,14 @@ def publish_clip(job_id: str, clip_id: str) -> None:
             "status": "published", "media_id": res["media_id"],
             "permalink": res["permalink"], "at": time.time(), "error": "",
         })
+        saved = library.find_by_clip(job_id, clip_id)
+        if saved:
+            library.record_post(saved["id"], "instagram", "published",
+                                media_id=res["media_id"], permalink=res["permalink"] or "")
         jobs.log(job_id, f"Published clip {clip_id} to Instagram: {res['permalink'] or res['media_id']}")
     except Exception as exc:
         jobs.update_clip(job_id, clip_id, publish={"status": "error", "error": str(exc)[:500]})
+        saved = library.find_by_clip(job_id, clip_id)
+        if saved:
+            library.record_post(saved["id"], "instagram", "error", error=str(exc)[:500])
         jobs.log(job_id, f"Instagram publish failed: {exc}")

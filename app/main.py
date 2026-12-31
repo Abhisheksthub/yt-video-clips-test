@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import downloader, instagram, jobs, pipeline, render, studio, style, trends, upload
+from . import downloader, instagram, jobs, library, pipeline, publishers, render, studio, style, trends, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -26,6 +26,7 @@ HEX_COLOR = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 @app.on_event("startup")
 def _startup() -> None:
     jobs.load_all()
+    library.import_existing()
 
 
 # ------------------------------------------------------------------ auth
@@ -85,6 +86,12 @@ class JobRequest(EditControls):
     auto_publish: bool = False
     rights_confirmed: bool = False
     edit_mode: Literal["highlights", "full"] = "highlights"
+
+
+class SavedEdit(BaseModel):
+    caption: str | None = Field(None, max_length=2200)
+    hashtags: list[str] | None = None
+    title: str | None = Field(None, max_length=160)
 
 
 class ClipEdit(BaseModel):
@@ -185,6 +192,7 @@ def health():
         "sfx": studio.list_sfx(),
         "pexels": bool(settings.pexels_api_key),
         "edit_presets": {k: v["label"] for k, v in studio.PRESETS.items()},
+        "publishers": publishers.list_platforms(),
     }
 
 
@@ -419,6 +427,15 @@ def _clip_or_404(job_id: str, clip_id: str):
     return job, clip
 
 
+def _saved_or_404(saved_id: str) -> dict:
+    if not ID_RE.match(saved_id):
+        raise HTTPException(404, "Saved video not found")
+    item = library.get(saved_id)
+    if not item:
+        raise HTTPException(404, "Saved video not found")
+    return item
+
+
 def _apply_clip_text(job_id: str, clip_id: str, edit: ClipEdit) -> None:
     fields = {}
     if edit.caption is not None:
@@ -432,6 +449,9 @@ def _apply_clip_text(job_id: str, clip_id: str, edit: ClipEdit) -> None:
         fields["hashtags"] = tags[: settings.max_hashtags]
     if fields:
         jobs.update_clip(job_id, clip_id, **fields)
+        saved = library.find_by_clip(job_id, clip_id)
+        if saved:
+            library.update_text(saved["id"], caption=fields.get("caption"), hashtags=fields.get("hashtags"))
 
 
 def _merge_edit_options(clip: dict, edit: ClipEdit) -> dict:
@@ -608,6 +628,80 @@ def preview_sfx(name: str):
     if not path:
         raise HTTPException(404)
     return FileResponse(path, media_type="audio/wav")
+
+
+@app.get("/api/editables")
+def list_editables():
+    return {"clips": library.list_editables()}
+
+
+@app.get("/api/publishers")
+def list_publishers():
+    return {"platforms": publishers.list_platforms()}
+
+
+@app.get("/api/saved")
+def list_saved(source: str = "", q: str = ""):
+    return {"videos": library.list_videos(source=source, query=q), "platforms": publishers.list_platforms()}
+
+
+@app.get("/api/saved/{saved_id}")
+def get_saved(saved_id: str):
+    return _saved_or_404(saved_id)
+
+
+@app.patch("/api/saved/{saved_id}")
+def edit_saved(saved_id: str, edit: SavedEdit):
+    _saved_or_404(saved_id)
+    tags = None
+    if edit.hashtags is not None:
+        tags = []
+        for t in edit.hashtags:
+            t = re.sub(r"[^\w]", "", t, flags=re.UNICODE)
+            if t and ("#" + t) not in tags:
+                tags.append("#" + t)
+        tags = tags[: settings.max_hashtags]
+    return library.update_text(saved_id, caption=edit.caption, hashtags=tags, title=edit.title)
+
+
+@app.delete("/api/saved/{saved_id}")
+def delete_saved(saved_id: str):
+    _saved_or_404(saved_id)
+    library.delete(saved_id)
+    return {"ok": True}
+
+
+@app.post("/api/saved/{saved_id}/publish")
+def publish_saved(saved_id: str, platform: str = "instagram"):
+    item = _saved_or_404(saved_id)
+    spec = publishers.get_platform(platform)
+    if not spec:
+        raise HTTPException(400, "Unknown platform")
+    if not spec["enabled"]:
+        raise HTTPException(400, f"{spec['label']} posting is coming soon.")
+    if platform != "instagram":
+        raise HTTPException(400, "Only Instagram posting is available.")
+    if not settings.instagram_configured:
+        raise HTTPException(400, "Instagram isn't connected yet. Add IG_USER_ID and IG_ACCESS_TOKEN to .env.")
+    last = library.latest_post(item, "instagram")
+    if last.get("status") in ("publishing", "published"):
+        raise HTTPException(409, "Already published or publishing")
+    if not library.video_path(saved_id).is_file():
+        raise HTTPException(404, "Saved video file is missing")
+    pipeline.start_saved_publish(saved_id)
+    _pub_pool.submit(pipeline.publish_saved, saved_id)
+    return {"ok": True}
+
+
+@app.get("/media/saved/{saved_id}.{ext}")
+def saved_media(saved_id: str, ext: str):
+    """Library copies of finished renders. Source videos stay private."""
+    if not ID_RE.match(saved_id) or ext not in ("mp4", "jpg"):
+        raise HTTPException(404)
+    path = library.video_path(saved_id) if ext == "mp4" else library.thumb_path(saved_id)
+    if not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="video/mp4" if ext == "mp4" else "image/jpeg")
 
 
 @app.get("/media/{job_id}/{clip_id}.{ext}")
