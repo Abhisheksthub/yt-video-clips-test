@@ -60,6 +60,8 @@ def _write(items: list[dict]) -> None:
 
 
 def source_type_for(job: dict, studio: bool = False) -> str:
+    if job.get("source") == "ugc":
+        return "ugc"
     if studio:
         return "edit_studio"
     if job.get("source") == "upload":

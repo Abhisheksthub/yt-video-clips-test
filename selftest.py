@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clipper, downloader, instagram, jobs, library, pipeline, render, studio, style, trends, upload  # noqa: E402
+from app import clipper, downloader, instagram, jobs, library, pipeline, render, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -361,8 +361,8 @@ with TestClient(app) as client:
     check("#/youtube" in home.text and "#/upload" in home.text and "#/edit" in home.text
           and "#/ugc" in home.text and "#/saved" in home.text and "hashchange" in home.text,
           "UI exposes hash routes for the sidebar views")
-    check("Coming soon: UGC ad creatives" in home.text and "Saved Videos" in home.text,
-          "UI includes UGC placeholder and Saved Videos")
+    check("Write script" in home.text and "Assemble ad" in home.text and "Saved Videos" in home.text,
+          "UI includes the UGC ad builder and Saved Videos")
     check("Saved ✓ — view in Saved Videos" in home.text,
           "generation review points finished clips at Saved Videos")
     check(h.get("max_upload_mb") and ".mp4" in h.get("upload_extensions", []), "health reports upload limits")
@@ -652,6 +652,63 @@ with TestClient(app) as client:
         check(False, "error path should raise")
     except instagram.IGError as exc:
         check("SECRET_TOKEN" not in str(exc) and "190" in str(exc), "Instagram errors surfaced with token redacted")
+
+    # ---- UGC ad builder (offline template, local TTS, assembly) ----
+    brief = {"product": "FocusBrew", "audience": "busy students", "pain": "afternoon crashes",
+             "offer": "Try the starter pack", "tone": "friendly", "language": "hinglish", "length": 30}
+    script = ugc.template_script(brief)
+    check(script["source"] == "template" and len(script["scenes"]) >= 6 and script["scenes"][0]["beat"] == "hook",
+          "brief-to-script template fallback writes UGC beats")
+    check("FocusBrew" in script["scenes"][3]["line"] and script["hook"], "template script uses the brief")
+    created = client.post("/api/ugc", json=brief)
+    check(created.status_code == 200 and created.json()["id"], "UGC project created")
+    pid = created.json()["id"]
+    written = client.post(f"/api/ugc/{pid}/script")
+    check(written.status_code == 200 and written.json()["script"]["source"] == "template" and written.json()["scenes"],
+          "script API uses the offline template when no LLM key is set")
+    scenes = written.json()["scenes"]
+    scenes[0]["line"] = "Edited hook line"
+    scenes[0], scenes[1] = scenes[1], scenes[0]
+    saved_scenes = client.patch(f"/api/ugc/{pid}", json={"scenes": scenes})
+    check(saved_scenes.status_code == 200 and saved_scenes.json()["scenes"][1]["line"] == "Edited hook line",
+          "scene text edit and reorder persist")
+    added = saved_scenes.json()["scenes"] + [{"beat": "cta", "line": "Last call to try it", "on_screen": "Last call", "visual": "product"}]
+    check(client.patch(f"/api/ugc/{pid}", json={"scenes": added}).json()["scenes"][-1]["line"] == "Last call to try it",
+          "scene can be added")
+    regen = client.post(f"/api/ugc/{pid}/scenes/{added[0]['id']}/regenerate")
+    check(regen.status_code == 200 and regen.json()["scenes"][0]["line"], "scene regenerate returns a spoken line")
+    spoken = tmp / "ugc-line.wav"
+    tts = ugc_media.speak("Stop scrolling if this sounds familiar.", spoken, "local-en", 1.0)
+    check(spoken.is_file() and tts["source"] == "local" and tts["duration"] > 0.4, "local TTS fallback writes a voice line")
+    img = client.post(f"/api/ugc/{pid}/scenes/{regen.json()['scenes'][0]['id']}/image")
+    check(img.status_code == 200 and img.json()["scenes"][0].get("asset"), "scene image falls back to a styled text card")
+    settings.music_dir = Path(__file__).parent / "assets" / "music"
+    client.patch(f"/api/ugc/{pid}", json={"aspects": ["9:16", "1:1"], "music": "auto",
+                                         "voice": {"mode": "ai", "voice": "local-en", "speed": 1.0}})
+    started = client.post(f"/api/ugc/{pid}/render")
+    check(started.status_code == 200, "UGC render accepted")
+    project = {}
+    for _ in range(180):
+        project = client.get(f"/api/ugc/{pid}").json()
+        if project.get("status") in ("ready", "error"):
+            break
+        time.sleep(1)
+    check(project.get("status") == "ready", f"UGC assembly finished ({project.get('error', '')})")
+    ad = client.get(f"/api/ugc/{pid}/ad.mp4?aspect=9:16")
+    square = client.get(f"/api/ugc/{pid}/ad.mp4?aspect=1:1")
+    check(ad.status_code == 200 and len(ad.content) > 1000, "9:16 UGC ad rendered")
+    check(square.status_code == 200 and len(square.content) > 1000, "1:1 UGC variant rendered")
+    info = render.probe(Path(settings.data_dir) / "ugc" / pid / "ad-9x16.mp4")
+    square_info = render.probe(Path(settings.data_dir) / "ugc" / pid / "ad-1x1.mp4")
+    check(info["width"] == 1080 and info["height"] == 1920 and info["has_audio"], "UGC ad is 9:16 with voiceover")
+    check(square_info["width"] == 1080 and square_info["height"] == 1080, "UGC variant is 1:1")
+    saved_ugc = client.get("/api/saved?source=ugc").json()["videos"]
+    check(any(v["id"] == project.get("saved_id") and v["source_type"] == "ugc" for v in saved_ugc),
+          "UGC render auto-saves to Saved Videos")
+    check(client.get(f"/edit/{project['job_id']}/{project['clip_id']}").status_code == 200,
+          "UGC ad can be opened in Edit Studio")
+    listed = client.get("/api/ugc").json()["projects"]
+    check(any(p["id"] == pid for p in listed), "past UGC projects are listed")
 
     # auth middleware
     settings.app_password = "pw123"

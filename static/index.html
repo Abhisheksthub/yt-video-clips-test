@@ -100,6 +100,10 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 .flow b{display:block;margin-bottom:4px}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
 .actions a,.actions button{font-size:13px}
+.scene{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--panel2);margin-top:10px}
+.scene img,.scene video{width:100%;max-height:220px;object-fit:cover;border-radius:10px;background:#000;margin-top:8px}
+.stepsbar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.stepsbar span{font-size:12px;padding:5px 9px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
 @media (max-width:860px){
   .side{position:fixed;z-index:20;transform:translateX(-105%);transition:transform .2s}
   .side.open{transform:none}
@@ -181,16 +185,61 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 
       <section class="view" id="view-ugc">
         <h1>UGC Content</h1>
+        <p class="lead">Turn a brief into a vertical UGC ad: script, scene visuals, voiceover, then an automatic edit. Finished ads save to Saved Videos.</p>
+        <div class="stepsbar"><span>1 Brief</span><span>2 Script</span><span>3 Visuals</span><span>4 Voiceover</span><span>5 Assemble</span><span>6 Saved ad</span></div>
         <div class="card">
-          <h2>Coming soon: UGC ad creatives</h2>
-          <p class="lead">This view will turn a short brief into a finished vertical ad. Nothing is generated here yet.</p>
-          <div class="flow">
-            <div><b>1 · Brief</b><span class="hint">Product, audience, offer, and tone.</span></div>
-            <div><b>2 · AI script</b><span class="hint">Hook, beats, and call to action.</span></div>
-            <div><b>3 · Scenes</b><span class="hint">Image scenes timed to the script.</span></div>
-            <div><b>4 · Voiceover</b><span class="hint">Spoken track for the ad.</span></div>
-            <div><b>5 · Auto edit</b><span class="hint">Music, captions, and pacing.</span></div>
-            <div><b>6 · Finished ad</b><span class="hint">Saved with the other final videos.</span></div>
+          <h2>Past UGC projects</h2>
+          <div class="hist" id="ugcList"><small style="color:var(--muted)">No UGC projects yet.</small></div>
+          <button type="button" class="ghost" id="ugcNew" style="margin-top:10px">New ad</button>
+        </div>
+        <div class="card">
+          <h2>1 · Brief</h2>
+          <div class="row">
+            <div><label for="ugcProduct">Product or service</label><input type="text" id="ugcProduct" maxlength="120" placeholder="FocusBrew"></div>
+            <div><label for="ugcAudience">Target audience</label><input type="text" id="ugcAudience" maxlength="200" placeholder="busy students"></div>
+            <div><label for="ugcPain">Pain point</label><input type="text" id="ugcPain" maxlength="240" placeholder="afternoon crashes"></div>
+            <div><label for="ugcOffer">Offer / CTA</label><input type="text" id="ugcOffer" maxlength="200" placeholder="Try the starter pack"></div>
+            <div><label for="ugcTone">Tone</label><select id="ugcTone"><option>friendly</option><option>urgent</option><option>calm</option><option>funny</option><option>premium</option></select></div>
+            <div><label for="ugcLang">Language</label><select id="ugcLang"><option value="en">English</option><option value="hinglish">Hinglish</option></select></div>
+            <div><label for="ugcLen">Target length</label><select id="ugcLen"><option>15</option><option selected>30</option><option>45</option><option>60</option></select></div>
+          </div>
+          <label for="ugcCustom" style="margin-top:12px">Or paste a full custom script</label>
+          <textarea id="ugcCustom" maxlength="4000" placeholder="One spoken line per sentence. Leave blank to generate a script from the brief."></textarea>
+          <div class="actions" style="margin-top:12px">
+            <button type="button" id="ugcScript">Write script</button>
+          </div>
+          <div class="err" id="ugcErr"></div>
+          <div class="msg" id="ugcMsg"></div>
+        </div>
+        <div class="card hidden" id="ugcScenesCard">
+          <h2>2 · Script and scenes</h2>
+          <p class="hint" id="ugcScriptSource"></p>
+          <div id="ugcScenes"></div>
+          <button type="button" class="ghost" id="ugcAddScene" style="margin-top:10px">Add scene</button>
+        </div>
+        <div class="card hidden" id="ugcVoiceCard">
+          <h2>3 · Voiceover and finish</h2>
+          <div class="row">
+            <div><label for="ugcVoice">AI voice</label><select id="ugcVoice"></select></div>
+            <div><label for="ugcSpeed">Speed</label><input type="range" id="ugcSpeed" min="0.8" max="1.3" step="0.05" value="1"><div class="hint" id="ugcSpeedLbl">1.00×</div></div>
+            <div><label for="ugcMusic">Mood music</label><select id="ugcMusic"><option value="auto">Auto</option><option value="">None</option></select></div>
+          </div>
+          <div class="actions" style="margin-top:12px">
+            <button type="button" class="ghost" id="ugcRecord">Record voiceover</button>
+            <button type="button" class="ghost" id="ugcStopRec" disabled>Stop recording</button>
+            <button type="button" class="ghost" id="ugcUploadVoice">Upload voiceover</button>
+            <button type="button" class="ghost" id="ugcLogoBtn">Upload logo</button>
+          </div>
+          <input type="file" id="ugcVoiceFile" accept="audio/*,.webm,.mp3,.wav,.m4a" class="hidden">
+          <input type="file" id="ugcLogoFile" accept=".png,.jpg,.jpeg,.webp,image/*" class="hidden">
+          <p class="hint" id="ugcVoiceNote">AI voice is used unless you record or upload your own.</p>
+          <label class="check"><input type="checkbox" id="ugcAspect11"><span>Also render 1:1</span></label>
+          <label class="check"><input type="checkbox" id="ugcAspect169"><span>Also render 16:9</span></label>
+          <label class="check"><input type="checkbox" id="ugcCta" checked><span>CTA end card</span></label>
+          <button type="button" class="big" id="ugcRender">Assemble ad</button>
+          <div id="ugcPreview" class="hidden" style="margin-top:14px">
+            <video id="ugcPlayer" controls playsinline style="width:100%;max-width:320px;background:#000;border-radius:12px"></video>
+            <p class="hint"><a href="#/saved">Saved ✓ — view in Saved Videos</a> · <a href="#" id="ugcEditLink">Open in Edit Studio</a></p>
           </div>
         </div>
       </section>
@@ -289,7 +338,7 @@ const $ = id => document.getElementById(id);
 const YT_STAGES = [["download","Download"],["transcribe","Transcribe"],["research","Trend research"],["select","Pick clips"],["render","Render"],["ready","Ready"]];
 const UP_STAGES = [["upload","Upload"],["transcribe","Transcribe"],["research","Trend research"],["select","Prepare"],["render","Render"],["ready","Ready"]];
 const ALLOWED = [".mp4",".mov",".mkv",".webm",".m4v"];
-const SOURCE_LABEL = {youtube:"YouTube URL", raw_full:"Full Reel Edit", raw_highlights:"Highlight Clips", edit_studio:"Edit Studio", ugc:"UGC Content"};
+const SOURCE_LABEL = {youtube:"YouTube URL", raw_full:"Full Reel Edit", raw_highlights:"Highlight Clips", edit_studio:"Edit Studio", ugc:"UGC Ad"};
 let health = {}, currentJob = null, timer = null, lastSig = "";
 let sourceMode = "youtube", editMode = "full", pickedFile = null, savedTimer = null;
 
@@ -341,7 +390,8 @@ function route() {
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.route === r.view));
   sourceMode = r.view === "upload" ? "upload" : "youtube";
   const form = $("sharedForm");
-  form.classList.remove("hidden");
+  const generation = r.view === "youtube" || r.view === "upload";
+  form.classList.toggle("hidden", !generation);
   if (r.view === "youtube") $("ytSlot").appendChild(form);
   if (r.view === "upload") $("upSlot").appendChild(form);
   const bundle = $("jobBundle");
@@ -353,6 +403,7 @@ function route() {
   closeDrawer();
   if (r.view === "edit") loadEditables().catch(() => {});
   if (r.view === "saved") loadSaved().catch(() => {});
+  if (r.view === "ugc") loadUgc().catch(() => {});
 }
 
 async function loadHealth() {
@@ -371,6 +422,7 @@ async function loadHealth() {
   $("upLimit").textContent = localHost
     ? `Local upload limit: ${localMb} MB.`
     : `Gateway upload limit: ${gwMb} MB on Cloudflare Free/Pro (200 MB Business). Larger files: run ReelForge locally.`;
+  if ($("ugcVoice")) fillVoices();
 }
 
 async function loadHist() {
@@ -760,6 +812,218 @@ $("savedGrid").addEventListener("click", async e => {
     }
   } catch (err) { alert(err.message); btn.disabled = false; }
 });
+
+let ugcProject = null, ugcRecorder = null, ugcChunks = [], ugcPoll = null;
+
+function ugcBrief() {
+  return {
+    product: $("ugcProduct").value.trim(),
+    audience: $("ugcAudience").value.trim(),
+    pain: $("ugcPain").value.trim(),
+    offer: $("ugcOffer").value.trim(),
+    tone: $("ugcTone").value,
+    language: $("ugcLang").value,
+    length: +$("ugcLen").value,
+    custom_script: $("ugcCustom").value.trim()
+  };
+}
+
+function fillBrief(brief) {
+  brief = brief || {};
+  $("ugcProduct").value = brief.product || "";
+  $("ugcAudience").value = brief.audience || "";
+  $("ugcPain").value = brief.pain || "";
+  $("ugcOffer").value = brief.offer || "";
+  $("ugcTone").value = brief.tone || "friendly";
+  $("ugcLang").value = brief.language || "en";
+  $("ugcLen").value = String(brief.length || 30);
+  $("ugcCustom").value = brief.custom_script || "";
+}
+
+function fillVoices() {
+  const voices = health.ugc_voices || [];
+  $("ugcVoice").innerHTML = voices.map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join("") || '<option value="local-en">Local English</option>';
+  const tracks = health.music_tracks || [];
+  $("ugcMusic").innerHTML = '<option value="auto">Auto</option><option value="">None</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+}
+
+async function loadUgc() {
+  fillVoices();
+  const data = await api("/api/ugc");
+  const projects = data.projects || [];
+  $("ugcList").innerHTML = projects.length ? projects.map(p =>
+    `<button data-ugc="${p.id}"><span>${esc(p.title)}</span><small>${esc(p.status)} · ${p.scenes} scenes</small></button>`).join("")
+    : '<small style="color:var(--muted)">No UGC projects yet.</small>';
+  if (ugcProject) await openUgc(ugcProject.id);
+}
+
+async function openUgc(id) {
+  ugcProject = await api("/api/ugc/" + id);
+  fillBrief(ugcProject.brief);
+  renderUgcScenes();
+  $("ugcScenesCard").classList.toggle("hidden", !(ugcProject.scenes || []).length);
+  $("ugcVoiceCard").classList.toggle("hidden", !(ugcProject.scenes || []).length);
+  $("ugcScriptSource").textContent = ugcProject.script && ugcProject.script.source ? "Script source: " + ugcProject.script.source : "";
+  $("ugcMsg").textContent = ugcProject.message || "";
+  $("ugcErr").textContent = ugcProject.error || "";
+  if (ugcProject.voice && ugcProject.voice.voice) $("ugcVoice").value = ugcProject.voice.voice;
+  if (ugcProject.status === "ready" && ugcProject.renders && ugcProject.renders["9:16"]) {
+    $("ugcPreview").classList.remove("hidden");
+    $("ugcPlayer").src = `/api/ugc/${ugcProject.id}/ad.mp4?aspect=9:16&t=` + Date.now();
+    $("ugcEditLink").href = ugcProject.job_id && ugcProject.clip_id ? `/edit/${ugcProject.job_id}/${ugcProject.clip_id}` : "#/edit";
+  }
+  if (ugcProject.status === "rendering") {
+    clearTimeout(ugcPoll);
+    ugcPoll = setTimeout(() => openUgc(id).catch(() => {}), 1500);
+  }
+}
+
+function renderUgcScenes() {
+  const scenes = (ugcProject && ugcProject.scenes) || [];
+  $("ugcScenes").innerHTML = scenes.map((s, i) => `<div class="scene" data-scene="${s.id}">
+    <div class="why"><b>${i + 1} · ${esc(s.beat)}</b></div>
+    <label>Spoken line</label><textarea data-sf="line">${esc(s.line)}</textarea>
+    <label>On-screen text</label><input type="text" data-sf="on_screen" value="${esc(s.on_screen || "")}">
+    <label>Visual / image prompt</label><textarea data-sf="visual">${esc(s.visual || "")}</textarea>
+    ${s.asset ? (s.asset_kind === "video"
+      ? `<video controls src="/api/ugc/${ugcProject.id}/scenes/${s.id}/asset"></video>`
+      : `<img alt="" src="/api/ugc/${ugcProject.id}/scenes/${s.id}/asset?t=${Date.now()}">`) : ""}
+    <div class="actions" style="margin-top:8px">
+      <button type="button" class="ghost" data-sact="up">Move up</button>
+      <button type="button" class="ghost" data-sact="down">Move down</button>
+      <button type="button" class="ghost" data-sact="regen">Regenerate</button>
+      <button type="button" class="ghost" data-sact="image">Generate image</button>
+      <button type="button" class="ghost" data-sact="upload">Upload visual</button>
+      <button type="button" class="ghost" data-sact="delete">Delete</button>
+    </div>
+    <input type="file" data-scene-file accept="image/*,video/mp4,video/webm,video/quicktime" class="hidden">
+  </div>`).join("");
+}
+
+function readScenes() {
+  return [...document.querySelectorAll("#ugcScenes .scene")].map(card => {
+    const prev = ((ugcProject && ugcProject.scenes) || []).find(s => s.id === card.dataset.scene) || {};
+    return Object.assign({}, prev, {
+      id: card.dataset.scene,
+      line: card.querySelector('[data-sf="line"]').value,
+      on_screen: card.querySelector('[data-sf="on_screen"]').value,
+      visual: card.querySelector('[data-sf="visual"]').value
+    });
+  });
+}
+
+async function saveScenes() {
+  if (!ugcProject) return;
+  ugcProject = await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({scenes: readScenes()})});
+}
+
+$("ugcList").addEventListener("click", e => {
+  const b = e.target.closest("[data-ugc]");
+  if (b) openUgc(b.dataset.ugc).catch(err => { $("ugcErr").textContent = err.message; });
+});
+$("ugcNew").onclick = () => { ugcProject = null; fillBrief({}); $("ugcScenesCard").classList.add("hidden"); $("ugcVoiceCard").classList.add("hidden"); $("ugcPreview").classList.add("hidden"); $("ugcMsg").textContent = ""; };
+$("ugcSpeed").oninput = () => { $("ugcSpeedLbl").textContent = (+$("ugcSpeed").value).toFixed(2) + "×"; };
+$("ugcScript").onclick = async () => {
+  $("ugcErr").textContent = "";
+  try {
+    const brief = ugcBrief();
+    if (!brief.product && !brief.custom_script) throw new Error("Add a product name or paste a script.");
+    if (!ugcProject) ugcProject = await api("/api/ugc", {method: "POST", body: JSON.stringify(brief)});
+    else ugcProject = await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({brief})});
+    ugcProject = await api("/api/ugc/" + ugcProject.id + "/script", {method: "POST"});
+    await loadUgc();
+  } catch (e) { $("ugcErr").textContent = e.message; }
+};
+$("ugcAddScene").onclick = async () => {
+  const scenes = readScenes();
+  scenes.push({id: "", beat: "solution", line: "New scene line", on_screen: "New scene", visual: "UGC photo"});
+  ugcProject = await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({scenes})});
+  renderUgcScenes();
+};
+$("ugcScenes").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-sact]"); if (!btn || !ugcProject) return;
+  const card = btn.closest("[data-scene]"); const id = card.dataset.scene;
+  try {
+    await saveScenes();
+    let scenes = ugcProject.scenes.slice();
+    const idx = scenes.findIndex(s => s.id === id);
+    if (btn.dataset.sact === "up" && idx > 0) { [scenes[idx - 1], scenes[idx]] = [scenes[idx], scenes[idx - 1]]; ugcProject = await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({scenes})}); }
+    else if (btn.dataset.sact === "down" && idx < scenes.length - 1) { [scenes[idx + 1], scenes[idx]] = [scenes[idx], scenes[idx + 1]]; ugcProject = await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({scenes})}); }
+    else if (btn.dataset.sact === "delete") { scenes = scenes.filter(s => s.id !== id); ugcProject = await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({scenes})}); }
+    else if (btn.dataset.sact === "regen") ugcProject = await api(`/api/ugc/${ugcProject.id}/scenes/${id}/regenerate`, {method: "POST"});
+    else if (btn.dataset.sact === "image") { $("ugcMsg").textContent = "Generating image…"; ugcProject = await api(`/api/ugc/${ugcProject.id}/scenes/${id}/image`, {method: "POST"}); $("ugcMsg").textContent = "Visual ready."; }
+    else if (btn.dataset.sact === "upload") { card.querySelector("[data-scene-file]").click(); return; }
+    renderUgcScenes();
+  } catch (err) { $("ugcErr").textContent = err.message; }
+});
+$("ugcScenes").addEventListener("change", async e => {
+  const input = e.target.closest("[data-scene-file]"); if (!input || !input.files[0] || !ugcProject) return;
+  const card = input.closest("[data-scene]");
+  const form = new FormData(); form.append("file", input.files[0], input.files[0].name);
+  try {
+    const r = await fetch(`/api/ugc/${ugcProject.id}/scenes/${card.dataset.scene}/asset`, {method: "POST", body: form});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || "Upload failed");
+    ugcProject = data; renderUgcScenes();
+  } catch (err) { $("ugcErr").textContent = err.message; }
+});
+async function uploadUgcFile(url, file) {
+  const form = new FormData(); form.append("file", file, file.name || "voice.webm");
+  const r = await fetch(url, {method: "POST", body: form});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.detail || "Upload failed");
+  ugcProject = data;
+}
+$("ugcUploadVoice").onclick = () => $("ugcVoiceFile").click();
+$("ugcVoiceFile").onchange = async () => {
+  const file = $("ugcVoiceFile").files[0]; $("ugcVoiceFile").value = "";
+  if (!file || !ugcProject) return;
+  try { await uploadUgcFile(`/api/ugc/${ugcProject.id}/voice`, file); $("ugcVoiceNote").textContent = "Using your uploaded voiceover."; }
+  catch (e) { $("ugcErr").textContent = e.message; }
+};
+$("ugcLogoBtn").onclick = () => $("ugcLogoFile").click();
+$("ugcLogoFile").onchange = async () => {
+  const file = $("ugcLogoFile").files[0]; $("ugcLogoFile").value = "";
+  if (!file || !ugcProject) return;
+  try { await uploadUgcFile(`/api/ugc/${ugcProject.id}/logo`, file); $("ugcMsg").textContent = "Logo saved."; }
+  catch (e) { $("ugcErr").textContent = e.message; }
+};
+$("ugcRecord").onclick = async () => {
+  $("ugcErr").textContent = "";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    ugcChunks = [];
+    ugcRecorder = new MediaRecorder(stream);
+    ugcRecorder.ondataavailable = e => { if (e.data.size) ugcChunks.push(e.data); };
+    ugcRecorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(ugcChunks, {type: ugcRecorder.mimeType || "audio/webm"});
+      try { await uploadUgcFile(`/api/ugc/${ugcProject.id}/voice`, new File([blob], "voiceover.webm", {type: blob.type})); $("ugcVoiceNote").textContent = "Using your recorded voiceover."; }
+      catch (e) { $("ugcErr").textContent = e.message; }
+    };
+    ugcRecorder.start();
+    $("ugcRecord").disabled = true; $("ugcStopRec").disabled = false;
+  } catch (e) { $("ugcErr").textContent = "Microphone permission is needed to record."; }
+};
+$("ugcStopRec").onclick = () => { if (ugcRecorder && ugcRecorder.state !== "inactive") ugcRecorder.stop(); $("ugcRecord").disabled = false; $("ugcStopRec").disabled = true; };
+$("ugcRender").onclick = async () => {
+  $("ugcErr").textContent = "";
+  if (!ugcProject) return;
+  try {
+    await saveScenes();
+    const aspects = ["9:16"];
+    if ($("ugcAspect11").checked) aspects.push("1:1");
+    if ($("ugcAspect169").checked) aspects.push("16:9");
+    await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({
+      brief: ugcBrief(),
+      voice: {mode: (ugcProject.voice && ugcProject.voice.mode) || "ai", voice: $("ugcVoice").value, speed: +$("ugcSpeed").value},
+      music: $("ugcMusic").value, cta_card: $("ugcCta").checked, aspects
+    })});
+    await api("/api/ugc/" + ugcProject.id + "/render", {method: "POST"});
+    $("ugcMsg").textContent = "Assembling…";
+    openUgc(ugcProject.id);
+  } catch (e) { $("ugcErr").textContent = e.message; }
+};
 
 route();
 loadHealth().catch(() => {});
