@@ -88,7 +88,7 @@ strong source videos, so review every clip, edit the hook or caption, and post a
 
 ## Raw video uploads
 
-The sidebar has **YouTube URL**, **Upload Raw Video**, **Edit Studio**, **UGC Content**, and **Saved Videos**. Hash routes such as `#/saved` keep each view linkable.
+The sidebar has **YouTube URL**, **Upload Raw Video**, **Edit Studio**, **UGC Content**, **Campaigns**, and **Saved Videos**. Hash routes such as `#/saved` keep each view linkable.
 
 Open **Upload Raw Video** and drop an `.mp4`, `.mov`, `.mkv`, `.webm` or `.m4v` file. Two modes:
 
@@ -105,6 +105,8 @@ An optional **Edit instructions / style prompt** is fed into the AI hook, captio
 requests such as “no zooms”, “snappy pacing” or “blurred background” also flip the matching editing controls.
 
 ## Edit Studio
+
+**Campaigns** plans a posting calendar from a brief. Strategy and scripts use Gemini or Groq when a key is set, otherwise a deterministic offline plan. Each post can be edited, rescheduled, handed to the UGC builder, or linked to a Saved Video. Export the calendar as CSV or Markdown. Marking a post as posted is manual.
 
 **UGC Content** builds a short ad from a brief or a pasted script. The script is split into editable scenes. Each scene can use an uploaded photo or clip, or a generated image when `GEMINI_API_KEY` is set. Voiceover can be Gemini TTS, a local voice, or your own recording. The finished 9:16 ad, plus optional 1:1 and 16:9 versions, is saved to Saved Videos and can be opened in Edit Studio.
 
@@ -156,7 +158,8 @@ app/downloader.py  yt-dlp                           app/instagram.py   Graph API
 app/upload.py      streamed raw-video uploads       app/style.py       style-prompt parameter overrides
 app/transcribe.py  Whisper (local/Groq)             app/trends.py      Google Trends/News research
 app/library.py     saved-videos index               app/publishers.py  posting platform registry
-app/ugc.py         UGC briefs, scripts, scenes      app/ugc_media.py   image and voice fallbacks
+app/campaigns.py   campaign strategy and calendar   app/ugc.py         UGC briefs, scripts, scenes
+app/ugc_media.py   image and voice fallbacks
 app/ugc_render.py  UGC assembly and aspect variants
 app/llm.py         Gemini / Groq JSON clients       static/index.html  the website
 ```

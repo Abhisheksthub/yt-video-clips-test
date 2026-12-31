@@ -163,7 +163,13 @@ def upsert_from_clip(job: dict, clip: dict, studio: bool = False) -> dict | None
         else:
             items.append(record)
         _write(items)
-        return _public(record)
+        public = _public(record)
+    try:
+        from . import campaigns
+        campaigns.sync_saved(job_id, clip_id, public)
+    except Exception:
+        pass
+    return public
 
 
 def update_text(saved_id: str, caption: str | None = None, hashtags: list[str] | None = None,
