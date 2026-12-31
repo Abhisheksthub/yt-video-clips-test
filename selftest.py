@@ -6,6 +6,7 @@ FastAPI endpoints (with download/transcribe stubbed out) and the Instagram publi
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -746,6 +747,71 @@ with TestClient(app) as client:
           "UGC ad can be opened in Edit Studio")
     listed = client.get("/api/ugc").json()["projects"]
     check(any(p["id"] == pid for p in listed), "past UGC projects are listed")
+
+    messy = """
+# FocusBrew launch ad
+**Goal:** stop the scroll.
+1. **Hook (0 to 3 seconds):**
+> Stop scrolling if your afternoons disappear.
+A stressed founder at a desk looking at a laptop. Use a stock photo or generate it with Gemini.
+2. **Problem (3 to 8 seconds):**
+> I kept losing the day after lunch and the notes piled up on the desk while the calendar stayed messy and nobody answered.
+Visual: A screenshot of a messy calendar. Blur the names.
+3. Scene 3 - Solution
+> Then I tried FocusBrew and the afternoon came back, and I finished the work I had been putting off all week.
+Upload a product shot of the can.
+Script:
+> Try the starter pack today.
+"""
+    parsed = ugc.parse_custom_script(messy)
+    spoken = " ".join(s["line"] for s in parsed["scenes"]).lower()
+    visuals = " ".join(s["visual"] for s in parsed["scenes"]).lower()
+    check(parsed["scenes"] and all(s["line"] for s in parsed["scenes"]), "messy paste produces spoken scenes")
+    check("stop scrolling if your afternoons disappear" in spoken and "try the starter pack today" in spoken,
+          "quoted script lines become the voiceover")
+    check(all(bad not in spoken for bad in ("stock photo", "screenshot", "0 to 3", "gemini", "blur the names", "upload a product")),
+          "timings and visual directions stay out of the voiceover")
+    check("stock photo" in visuals and "screenshot" in visuals and "product shot" in visuals,
+          "visual directions land on scene prompts")
+    long_brief = {"product": "FocusBrew", "custom_script": messy, "length": 15, "tone": "premium"}
+    messy_proj = client.post("/api/ugc", json=long_brief).json()
+    messy_script = client.post(f"/api/ugc/{messy_proj['id']}/script").json()
+    check(messy_script.get("estimate", 0) > 15 * 1.25 and "longer" in (messy_script.get("message") or ""),
+          "preview warns when the spoken script is longer than the target")
+    tightened = client.post(f"/api/ugc/{messy_proj['id']}/tighten").json()
+    check(tightened.get("estimate", 99) < messy_script["estimate"], "tighten to fit shortens the spoken script")
+    settings.music_dir = Path(__file__).parent / "assets" / "music"
+    client.patch(f"/api/ugc/{messy_proj['id']}", json={"music": "auto", "voice": {"mode": "ai", "voice": "local-en", "speed": 1.2}})
+    client.post(f"/api/ugc/{messy_proj['id']}/render")
+    messy_done = {}
+    for _ in range(180):
+        messy_done = client.get(f"/api/ugc/{messy_proj['id']}").json()
+        if messy_done.get("status") in ("ready", "error"):
+            break
+        time.sleep(1)
+    check(messy_done.get("status") == "ready", f"messy UGC paste renders ({messy_done.get('error', '')})")
+    ad_path = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "ad-9x16.mp4"
+    check((messy_done.get("renders") or {}).get("9:16", {}).get("music") == "cinematic-ambient.mp3",
+          "premium tone picks the cinematic music bed")
+    voice_wav = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "render" / "voice.wav"
+    mix_wav = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "render" / "mix-check.wav"
+    subprocess.run(["ffmpeg", "-y", "-i", str(ad_path), "-ac", "1", "-ar", "44100", str(mix_wav)], capture_output=True)
+    def _rms(path):
+        proc = subprocess.run(["ffmpeg", "-i", str(path), "-af", "astats=metadata=1:reset=0", "-f", "null", "-"],
+                              capture_output=True, text=True)
+        vals = [float(x) for x in re.findall(r"RMS level dB: (-?[\d.]+)", proc.stderr)]
+        return vals[-1] if vals else -99
+    check(mix_wav.is_file() and voice_wav.is_file() and abs(_rms(mix_wav) - _rms(voice_wav)) > 0.4,
+          "final mix is not voice-only, so the music bed is present")
+    frame = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "render" / "frame.rgb"
+    subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(ad_path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", str(frame)],
+                   capture_output=True)
+    raw = frame.read_bytes()
+    avg = sum(raw) / max(1, len(raw))
+    check(avg > 28, f"fallback visual is not a plain black screen (avg {avg:.1f})")
+    transcript = json.loads((Path(settings.jobs_dir) / messy_done["job_id"] / "transcript.json").read_text())
+    said = " ".join(seg["text"] for seg in transcript["segments"]).lower()
+    check("stock photo" not in said and "0 to 3" not in said, "captions use spoken lines only")
 
     # ---- Campaigns ----
     daily = campaigns.schedule_dates(campaigns.normalize({

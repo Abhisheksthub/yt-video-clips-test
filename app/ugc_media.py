@@ -46,17 +46,39 @@ def audio_duration(path: Path) -> float:
         return 2.0
 
 
-def text_card(text: str, dest: Path, width: int = 1080, height: int = 1920) -> Path:
-    """Styled fallback visual when image generation is unavailable."""
+PALETTES = {
+    "premium": ("0x2a1848", "0xd4a017"),
+    "calm": ("0x12343a", "0x7dcea0"),
+    "urgent": ("0x3a1020", "0xff6b4a"),
+    "funny": ("0x1d2a6b", "0xffd166"),
+    "friendly": ("0x1a2744", "0x5b8def"),
+}
+STOP = {"the", "a", "an", "and", "or", "to", "of", "if", "is", "it", "this", "that", "for", "with", "you", "your"}
+
+
+def headline_from(text: str) -> str:
+    words = [w for w in re_words(text) if w.lower() not in STOP]
+    return " ".join(words[:4]) or "Watch this"
+
+
+def re_words(text: str) -> list[str]:
+    import re
+    return re.findall(r"[A-Za-z0-9']+", text or "")
+
+
+def text_card(text: str, dest: Path, width: int = 1080, height: int = 1920, tone: str = "friendly") -> Path:
+    """Premium fallback card: brand gradient and a short kinetic headline, never a black screen."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    wrapped = textwrap.fill((text or "UGC scene").strip()[:140], width=22)
+    c0, c1 = PALETTES.get(tone, PALETTES["friendly"])
+    headline = headline_from(text)
+    wrapped = textwrap.fill(headline.upper(), width=12)
     safe = wrapped.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
     vf = (
-        f"drawtext=fontfile={FONT}:text='{safe}':fontcolor=white:fontsize=54:"
-        f"line_spacing=12:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=0x1a1a25@0.85:boxborderw=28"
+        f"drawtext=fontfile={FONT}:text='{safe}':fontcolor=white:fontsize=92:"
+        f"line_spacing=16:x=(w-text_w)/2:y=(h-text_h)/2-40:borderw=3:bordercolor=black@0.35"
     )
-    _run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x13131b:s={width}x{height}:d=1",
-          "-vf", vf, "-frames:v", "1", str(dest)])
+    _run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"gradients=s={width}x{height}:c0={c0}:c1={c1}:x0=0:y0=0:x1={width}:y1={height}:d=1",
+          "-vf", vf, "-frames:v", "1", "-update", "1", str(dest)])
     return dest
 
 
@@ -93,7 +115,7 @@ def generate_scene_image(prompt: str, dest: Path, fallback_text: str) -> dict:
     if _gemini_image(prompt, dest):
         return {"path": str(dest), "source": "gemini"}
     text_card(fallback_text or prompt, dest)
-    return {"path": str(dest), "source": "text-card"}
+    return {"path": str(dest), "source": "kinetic-card"}
 
 
 def _write_wav_from_pcm(pcm: bytes, dest: Path, rate: int = 24000) -> None:

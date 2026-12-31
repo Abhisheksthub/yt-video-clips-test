@@ -891,6 +891,28 @@ def ugc_script(project_id: str):
     return ugc.generate_script(project_id)
 
 
+@app.post("/api/ugc/{project_id}/tighten")
+def ugc_tighten(project_id: str):
+    _ugc_or_404(project_id)
+    return ugc.tighten_scenes(project_id)
+
+
+@app.post("/api/ugc/{project_id}/images")
+def ugc_missing_images(project_id: str):
+    project = _ugc_or_404(project_id)
+    scenes = project.get("scenes") or []
+    for scene in scenes:
+        if scene.get("asset") and Path(scene["asset"]).is_file():
+            continue
+        dest = ugc.project_dir(project_id) / "assets" / f"{scene['id']}.jpg"
+        made = ugc_media.generate_scene_image(scene.get("visual") or scene.get("line") or "", dest,
+                                              scene.get("on_screen") or scene.get("line") or "")
+        scene["asset"] = made["path"]
+        scene["asset_kind"] = "image"
+        scene["image_source"] = made["source"]
+    return ugc.update(project_id, scenes=scenes, message="Missing scene visuals are ready.")
+
+
 @app.post("/api/ugc/{project_id}/scenes/{scene_id}/regenerate")
 def ugc_regen_scene(project_id: str, scene_id: str):
     _ugc_or_404(project_id)

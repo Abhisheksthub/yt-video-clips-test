@@ -214,7 +214,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
             <div><label for="ugcLen">Target length</label><select id="ugcLen"><option>15</option><option selected>30</option><option>45</option><option>60</option></select></div>
           </div>
           <label for="ugcCustom" style="margin-top:12px">Or paste a full custom script</label>
-          <textarea id="ugcCustom" maxlength="4000" placeholder="One spoken line per sentence. Leave blank to generate a script from the brief."></textarea>
+          <textarea id="ugcCustom" maxlength="12000" placeholder="Paste a script or a messy brief. Timings and visual directions are kept out of the voiceover."></textarea>
           <div class="actions" style="margin-top:12px">
             <button type="button" id="ugcScript">Write script</button>
           </div>
@@ -224,6 +224,12 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
         <div class="card hidden" id="ugcScenesCard">
           <h2>2 · Script and scenes</h2>
           <p class="hint" id="ugcScriptSource"></p>
+          <p class="hint" id="ugcDuration"></p>
+          <div class="actions" id="ugcPreviewActions">
+            <button type="button" class="ghost hidden" id="ugcTighten">Tighten to fit</button>
+            <button type="button" class="ghost hidden" id="ugcGenMissing">Generate missing images</button>
+          </div>
+          <p class="hint" id="ugcVisualWarn"></p>
           <div id="ugcScenes"></div>
           <button type="button" class="ghost" id="ugcAddScene" style="margin-top:10px">Add scene</button>
         </div>
@@ -998,6 +1004,7 @@ async function openUgc(id) {
   $("ugcScenesCard").classList.toggle("hidden", !(ugcProject.scenes || []).length);
   $("ugcVoiceCard").classList.toggle("hidden", !(ugcProject.scenes || []).length);
   $("ugcScriptSource").textContent = ugcProject.script && ugcProject.script.source ? "Script source: " + ugcProject.script.source : "";
+  showUgcPreviewMeta();
   $("ugcMsg").textContent = ugcProject.message || "";
   $("ugcErr").textContent = ugcProject.error || "";
   if (ugcProject.voice && ugcProject.voice.voice) $("ugcVoice").value = ugcProject.voice.voice;
@@ -1012,13 +1019,27 @@ async function openUgc(id) {
   }
 }
 
+function showUgcPreviewMeta() {
+  const scenes = (ugcProject && ugcProject.scenes) || [];
+  const estimate = ugcProject && ugcProject.estimate ? ugcProject.estimate : scenes.reduce((n, s) => n + Math.max(1.2, ((s.line || "").split(/\s+/).filter(Boolean).length) / 2.4), 0);
+  const target = (ugcProject && (ugcProject.target || (ugcProject.brief && ugcProject.brief.length))) || 30;
+  $("ugcDuration").textContent = scenes.length ? `Estimated spoken length ${estimate.toFixed(0)}s · target ${target}s` : "";
+  const long = estimate > target * 1.25;
+  $("ugcTighten").classList.toggle("hidden", !long);
+  if (long) $("ugcDuration").textContent += " — longer than the target.";
+  const missing = scenes.filter(s => !s.asset).length;
+  $("ugcGenMissing").classList.toggle("hidden", !missing);
+  $("ugcVisualWarn").textContent = missing ? `${missing} scene${missing === 1 ? "" : "s"} have no visual. Generate images, or the ad will use animated headline cards.` : "";
+}
+
 function renderUgcScenes() {
   const scenes = (ugcProject && ugcProject.scenes) || [];
   $("ugcScenes").innerHTML = scenes.map((s, i) => `<div class="scene" data-scene="${s.id}">
     <div class="why"><b>${i + 1} · ${esc(s.beat)}</b></div>
     <label>Spoken line</label><textarea data-sf="line">${esc(s.line)}</textarea>
-    <label>On-screen text</label><input type="text" data-sf="on_screen" value="${esc(s.on_screen || "")}">
-    <label>Visual / image prompt</label><textarea data-sf="visual">${esc(s.visual || "")}</textarea>
+    <label>On-screen headline</label><input type="text" data-sf="on_screen" value="${esc(s.on_screen || "")}">
+    <label>Visual</label><textarea data-sf="visual">${esc(s.visual || "")}</textarea>
+    ${s.asset ? "" : `<p class="hint">No visual yet. A premium headline card will be used unless you generate or upload one.</p>`}
     ${s.asset ? (s.asset_kind === "video"
       ? `<video controls src="/api/ugc/${ugcProject.id}/scenes/${s.id}/asset"></video>`
       : `<img alt="" src="/api/ugc/${ugcProject.id}/scenes/${s.id}/asset?t=${Date.now()}">`) : ""}
@@ -1072,6 +1093,7 @@ $("ugcScript").onclick = async () => {
     else ugcProject = await api("/api/ugc/" + ugcProject.id, {method: "PATCH", body: JSON.stringify({brief})});
     ugcProject = await api("/api/ugc/" + ugcProject.id + "/script", {method: "POST"});
     await loadUgc();
+    showUgcPreviewMeta();
   } catch (e) { $("ugcErr").textContent = e.message; }
 };
 $("ugcAddScene").onclick = async () => {
@@ -1146,11 +1168,27 @@ $("ugcRecord").onclick = async () => {
   } catch (e) { $("ugcErr").textContent = "Microphone permission is needed to record."; }
 };
 $("ugcStopRec").onclick = () => { if (ugcRecorder && ugcRecorder.state !== "inactive") ugcRecorder.stop(); $("ugcRecord").disabled = false; $("ugcStopRec").disabled = true; };
+$("ugcTighten").onclick = async () => {
+  if (!ugcProject) return;
+  ugcProject = await api("/api/ugc/" + ugcProject.id + "/tighten", {method: "POST"});
+  renderUgcScenes();
+  showUgcPreviewMeta();
+};
+$("ugcGenMissing").onclick = async () => {
+  if (!ugcProject) return;
+  $("ugcMsg").textContent = "Generating missing visuals…";
+  ugcProject = await api("/api/ugc/" + ugcProject.id + "/images", {method: "POST"});
+  renderUgcScenes();
+  showUgcPreviewMeta();
+  $("ugcMsg").textContent = ugcProject.message || "";
+};
 $("ugcRender").onclick = async () => {
   $("ugcErr").textContent = "";
   if (!ugcProject) return;
   try {
     await saveScenes();
+    const missing = (ugcProject.scenes || []).filter(s => !s.asset).length;
+    if (missing && !confirm(missing + " scene(s) have no visual. Assemble with animated headline cards?")) return;
     const aspects = ["9:16"];
     if ($("ugcAspect11").checked) aspects.push("1:1");
     if ($("ugcAspect169").checked) aspects.push("16:9");

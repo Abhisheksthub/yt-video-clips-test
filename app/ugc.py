@@ -143,7 +143,7 @@ def normalize_brief(raw: dict) -> dict:
         "tone": tone,
         "language": language,
         "length": length,
-        "custom_script": str(raw.get("custom_script") or "").strip()[:4000],
+        "custom_script": str(raw.get("custom_script") or "").strip()[:12000],
     }
 
 
@@ -161,6 +161,202 @@ def _scene(beat: str, line: str, on_screen: str, visual: str) -> dict:
     }
 
 
+LABEL_RE = re.compile(
+    r"^\s*(?:"
+    r"scene\s*\d+\s*[-:.)]\s*"
+    r"|(?:(hook|problem|agitation|solution|proof|cta)\b\s*(?:\([^)]*\)|\[[^\]]*\])?\s*[:\-–]\s*)"
+    r"|(?:\[[^\]]*\d[^\]]*\]\s*[:\-–]?\s*)"
+    r"|(?:\(\s*\d+\s*(?:to|-|–)\s*\d+[^)]*\)\s*[:\-–]?\s*)"
+    r")",
+    re.I,
+)
+BEAT_IN_LABEL = re.compile(r"\b(hook|problem|agitation|solution|proof|cta)\b", re.I)
+TIMING_RE = re.compile(r"[\(\[]\s*\d+\s*(?:to|-|–)\s*\d+\s*(?:s|sec|secs|seconds?)?\s*[\)\]]", re.I)
+DIRECTION_RE = re.compile(
+    r"(use a stock photo|generate (?:it|this) with gemini|screenshot of|upload (?:a|an|the)|"
+    r"b-?roll|visual\s*:|on[- ]screen\s*:|show (?:a|an|the)|blur(?:red)?\b|stock footage|"
+    r"camera\b|cut to\b|text overlay|stock photo)",
+    re.I,
+)
+VISUAL_NOUN = re.compile(r"\b(photo|screenshot|image|desk|b-roll|footage|product shot|close-up)\b", re.I)
+
+
+def strip_markdown(text: str) -> str:
+    text = text.replace("**", "").replace("__", "").replace("`", "")
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text)
+    text = re.sub(r"^\s*>\s?", "", text)
+    text = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", text)
+    return text.strip()
+
+
+def _is_direction(text: str) -> bool:
+    raw = text.strip()
+    if not raw:
+        return False
+    if raw.startswith("(") and raw.endswith(")"):
+        return True
+    if raw.startswith("[") and raw.endswith("]"):
+        return True
+    if re.match(r"^(visual|shot|b-?roll|image|direction)\s*:", raw, re.I):
+        return True
+    if DIRECTION_RE.search(raw):
+        return True
+    if re.match(r"^(a|an|the)\s+", raw, re.I) and VISUAL_NOUN.search(raw) and not re.search(r"\b(i|i'm|we|you)\b", raw, re.I):
+        return True
+    return False
+
+
+def _split_inline_direction(text: str) -> tuple[str, str]:
+    visual = ""
+    def keep(match: re.Match) -> str:
+        nonlocal visual
+        inner = match.group(1).strip()
+        if _is_direction(inner) or DIRECTION_RE.search(inner) or re.search(r"\b(photo|screenshot|founder|desk|image)\b", inner, re.I):
+            visual = (visual + " " + inner).strip()
+            return ""
+        return match.group(0)
+    spoken = re.sub(r"[\(\[]([^\)\]]+)[\)\]]", keep, text)
+    spoken = TIMING_RE.sub("", spoken)
+    return re.sub(r"\s+", " ", spoken).strip(" :-"), visual
+
+
+def estimate_seconds(scenes: list[dict]) -> float:
+    total = 0.0
+    for scene in scenes:
+        words = len((scene.get("line") or "").split())
+        total += max(1.2, words / 2.4)
+    return round(total, 1)
+
+
+def _quoted_script(text: str) -> str:
+    quoted = [ln for ln in text.splitlines() if ln.strip().startswith(">")]
+    if len([ln for ln in quoted if strip_markdown(ln)]) >= 2:
+        return "\n".join(quoted)
+    match = re.search(r"(?im)^\s*(?:#+\s*)?script\s*:\s*$", text)
+    if match:
+        return text[match.end():]
+    inline = re.search(r"(?im)^\s*script\s*:\s*(.+)$", text)
+    if inline and len(inline.group(1).split()) >= 4:
+        return text[inline.start(1):]
+    return ""
+
+
+def _directions_outside_script(text: str) -> list[str]:
+    found = []
+    for raw in text.splitlines():
+        if raw.strip().startswith(">"):
+            continue
+        line = strip_markdown(raw)
+        if line and _is_direction(line):
+            found.append(re.sub(r"^(visual|shot|direction)\s*:\s*", "", line, flags=re.I))
+    return found
+
+
+def parse_custom_script(text: str, brief: dict | None = None) -> dict:
+    """Separate spoken lines from markdown, timings, and visual directions."""
+    brief = brief or {}
+    quoted_only = bool(_quoted_script(text))
+    scenes = []
+    current = None
+
+    def start_scene(beat: str = "") -> dict:
+        item = {"beat": beat if beat in BEATS else BEATS[min(len(scenes), len(BEATS) - 1)], "spoken": [], "visual": []}
+        scenes.append(item)
+        return item
+
+    for raw in text.splitlines():
+        quoted = raw.strip().startswith(">")
+        line = strip_markdown(raw)
+        if not line or re.match(r"(?i)^script\s*:?\s*$", line):
+            continue
+        label = LABEL_RE.match(line)
+        if label:
+            beat_match = BEAT_IN_LABEL.search(label.group(0))
+            current = start_scene((beat_match.group(1) if beat_match else "").lower())
+            line = line[label.end():].strip()
+            if not line:
+                continue
+        if current is None:
+            current = start_scene()
+        if _is_direction(line):
+            current["visual"].append(re.sub(r"^(visual|shot|direction)\s*:\s*", "", line, flags=re.I))
+            continue
+        if quoted_only and not quoted:
+            continue
+        spoken, visual = _split_inline_direction(line)
+        if visual:
+            current["visual"].append(visual)
+        if spoken and not _is_direction(spoken):
+            if current["spoken"]:
+                current = start_scene()
+            current["spoken"].append(spoken)
+
+    built = []
+    for item in scenes:
+        spoken = " ".join(item["spoken"]).strip()
+        if not spoken:
+            continue
+        visual = " ".join(item["visual"]).strip()
+        words = [w for w in re.findall(r"[A-Za-z0-9']+", spoken)]
+        headline = " ".join(words[:4]) or spoken[:48]
+        built.append(_scene(item["beat"], spoken, headline[:48], (visual or f"UGC shot for: {spoken}")[:400]))
+    if not built:
+        built.append(_scene("hook", strip_markdown(text)[:180] or "Here is the offer.", "Watch this", "UGC product shot"))
+    unsure = any(DIRECTION_RE.search(scene["line"] or "") for scene in built)
+    if unsure and settings.llm_provider != "none":
+        refined = _llm_separate(text, brief)
+        if refined:
+            built = refined
+    return {"source": "custom", "scenes": built[:12], "estimate": estimate_seconds(built[:12])}
+
+
+def _llm_separate(text: str, brief: dict) -> list[dict] | None:
+    try:
+        data = llm.complete_json(
+            "Separate a pasted ad brief into scenes. Return JSON {scenes:[{beat,line,visual}]}. "
+            "line is ONLY the spoken voiceover. visual is the shot direction. Never put timings, markdown, or stage directions in line.",
+            text[:6000],
+        )
+    except Exception:
+        return None
+    rows = data.get("scenes") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return None
+    scenes = []
+    for item in rows[:12]:
+        if not isinstance(item, dict):
+            continue
+        line = strip_markdown(str(item.get("line") or ""))
+        if not line or _is_direction(line):
+            continue
+        beat = str(item.get("beat") or "solution")
+        scenes.append(_scene(beat if beat in BEATS else "solution", line, " ".join(line.split()[:4]),
+                             str(item.get("visual") or line)[:400]))
+    return scenes or None
+
+
+def tighten_scenes(project_id: str) -> dict:
+    project = get(project_id)
+    if not project:
+        raise KeyError(project_id)
+    target = int((project.get("brief") or {}).get("length") or 30)
+    scenes = project.get("scenes") or []
+    if not scenes:
+        return project
+    budget = max(4, int(target * 2.2 / max(1, len(scenes))))
+    tightened = []
+    for scene in scenes:
+        words = (scene.get("line") or "").split()
+        line = " ".join(words[:budget])
+        scene = dict(scene)
+        scene["line"] = line
+        scene["on_screen"] = " ".join(line.split()[:4])
+        tightened.append(scene)
+    estimate = estimate_seconds(tightened)
+    return update(project_id, scenes=tightened, estimate=estimate, target=target,
+                  message="Script tightened to fit the target length.")
+
+
 def template_script(brief: dict) -> dict:
     """Deterministic UGC script used when no LLM key is configured."""
     brief = normalize_brief(brief)
@@ -170,20 +366,17 @@ def template_script(brief: dict) -> dict:
     offer = brief["offer"] or f"Try {product} today"
     hinglish = brief["language"] == "hinglish"
     if brief["custom_script"]:
-        lines = [ln.strip() for ln in re.split(r"[\n.!?]+", brief["custom_script"]) if ln.strip()]
-        if not lines:
-            lines = [brief["custom_script"]]
-        scenes = []
-        for i, line in enumerate(lines[:8]):
-            beat = BEATS[min(i, len(BEATS) - 1)]
-            scenes.append(_scene(beat, line, line[:48], f"UGC shot for: {line}"))
+        parsed = parse_custom_script(brief["custom_script"], brief)
+        scenes = parsed["scenes"]
         return {
-            "source": "custom",
+            "source": parsed["source"],
             "hook": scenes[0]["line"],
             "cta": offer,
             "caption": f"{scenes[0]['line']} {offer}",
             "hashtags": ["#ugc", "#ad"],
             "scenes": scenes,
+            "estimate": parsed["estimate"],
+            "target": brief["length"],
         }
     if hinglish:
         rows = [
@@ -280,9 +473,14 @@ def generate_script(project_id: str) -> dict:
     script = None if project["brief"].get("custom_script") else _llm_script(project["brief"])
     if script is None:
         script = template_script(project["brief"])
+    estimate = script.get("estimate") or estimate_seconds(script["scenes"])
+    target = int(project["brief"].get("length") or 30)
+    warning = ""
+    if estimate > target * 1.25:
+        warning = f"Spoken script is about {estimate:.0f}s, longer than the {target}s target."
     return update(project_id, script={k: script[k] for k in ("source", "hook", "cta", "caption", "hashtags")},
                   scenes=script["scenes"], title=project["brief"].get("product") or script["hook"][:80],
-                  status="scripted", message="Script ready")
+                  status="scripted", message=warning or "Script ready", estimate=estimate, target=target)
 
 
 def save_scenes(project_id: str, scenes: list[dict]) -> dict:

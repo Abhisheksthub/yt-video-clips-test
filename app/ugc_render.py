@@ -7,6 +7,14 @@ from pathlib import Path
 from . import jobs, library, render, studio, transcribe, ugc, ugc_media
 from .config import settings
 
+TONE_MUSIC = {
+    "premium": "cinematic-ambient.mp3",
+    "calm": "chill-lofi.mp3",
+    "urgent": "upbeat-energy.mp3",
+    "funny": "upbeat-energy.mp3",
+    "friendly": "upbeat-energy.mp3",
+}
+
 ASPECTS = {
     "9:16": (1080, 1920),
     "1:1": (1080, 1080),
@@ -73,10 +81,11 @@ def _scene_visual(scene: dict, dest: Path, duration: float, width: int, height: 
         return
     image = asset if asset.suffix.lower() in ugc.IMAGE_EXTS and asset.is_file() else dest.with_suffix(".jpg")
     if not image.is_file():
-        ugc_media.text_card(scene.get("on_screen") or scene.get("line") or "Scene", image, width, height)
-    # Slow Ken Burns push-in on stills.
+        ugc_media.text_card(scene.get("on_screen") or scene.get("line") or "Scene", image, width, height,
+                            (scene.get("tone") or "friendly"))
+    # Ken Burns push-in, including fallback cards.
     vf = (
-        f"scale={width * 2}:{height * 2},zoompan=z='min(zoom+0.0012,1.12)':"
+        f"scale={width * 2}:{height * 2},zoompan=z='min(zoom+0.0015,1.16)':"
         f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps=30,setsar=1"
     )
     fade_out = max(0.0, duration - 0.18)
@@ -103,7 +112,9 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
     work = folder / "render"
     work.mkdir(parents=True, exist_ok=True)
     ugc.update(project_id, status="rendering", message="Preparing voiceover…", error="")
+    tone = (project.get("brief") or {}).get("tone") or "friendly"
     for scene in scenes:
+        scene["tone"] = tone
         asset = Path(scene.get("asset") or "")
         if asset.is_file():
             continue
@@ -112,6 +123,7 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
                                               scene.get("on_screen") or scene.get("line") or "")
         scene["asset"] = made["path"]
         scene["asset_kind"] = "image"
+        scene["image_source"] = made["source"]
     ugc.update(project_id, scenes=scenes)
 
     voice = project.get("voice") or {}
@@ -167,14 +179,20 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
         ass_text = ass_text.replace("PlayResX: 1080", f"PlayResX: {width}").replace("PlayResY: 1920", f"PlayResY: {height}")
         ass.write_text(ass_text, encoding="utf-8")
 
-        music = render.resolve_music(project.get("music") or "auto", project_id)
+        choice = project.get("music")
+        if choice is None or choice == "auto":
+            tone = (project.get("brief") or {}).get("tone") or "friendly"
+            named = render.music_file(TONE_MUSIC.get(tone, "upbeat-energy.mp3"))
+            music = named or render.resolve_music("auto", project_id)
+        else:
+            music = render.resolve_music(choice, project_id)
         out = folder / f"ad-{aspect.replace(':', 'x')}.mp4"
         cmd = ["ffmpeg", "-y", "-i", str(silent), "-i", str(voice_track)]
         filters = [f"[0:v]ass={ass.name}[v]"]
         if music:
             cmd += ["-stream_loop", "-1", "-i", str(music)]
             filters.append("[1:a]aformat=sample_rates=44100:channel_layouts=mono,volume=1,asplit=2[voice][voicesc]")
-            filters.append("[2:a]aformat=sample_rates=44100:channel_layouts=mono,volume=0.22[music]")
+            filters.append("[2:a]aformat=sample_rates=44100:channel_layouts=mono,volume=0.34[music]")
             filters.append("[music][voicesc]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=250[ducked]")
             filters.append("[voice][ducked]amix=inputs=2:duration=first:dropout_transition=0[aout]")
         else:
@@ -184,9 +202,17 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
         if sfx and len(timed) > 1:
             cmd += ["-i", str(sfx)]
             idx = 3 if music else 2
-            delay_ms = int(timed[0]["duration"] * 1000)
-            filters.append(f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=mono,adelay={delay_ms},volume=0.35[sfx]")
-            filters.append("[aout][sfx]amix=inputs=2:duration=first:dropout_transition=0[amix]")
+            cuts = len(timed) - 1
+            splits = "".join(f"[sx{i}]" for i in range(cuts))
+            filters.append(f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=mono,asplit={cuts}{splits}")
+            labels = []
+            cursor = 0.0
+            for i in range(cuts):
+                cursor += timed[i]["duration"]
+                delay_ms = int(cursor * 1000)
+                filters.append(f"[sx{i}]adelay={delay_ms}|{delay_ms},volume=0.28[wh{i}]")
+                labels.append(f"[wh{i}]")
+            filters.append(f"[aout]{''.join(labels)}amix=inputs={cuts + 1}:duration=first:dropout_transition=0[amix]")
             audio_map = "[amix]"
         else:
             audio_map = "[aout]"
@@ -206,7 +232,8 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
         thumb = out.with_suffix(".jpg")
         subprocess.run(["ffmpeg", "-y", "-ss", "0.8", "-i", str(out), "-frames:v", "1", "-q:v", "3", str(thumb)],
                        capture_output=True)
-        renders[aspect] = {"file": str(out), "duration": round(total, 2)}
+        renders[aspect] = {"file": str(out), "duration": round(total, 2),
+                           "music": music.name if music else "", "sfx": bool(sfx and len(timed) > 1)}
         if aspect == "9:16" or primary is None:
             primary = out
 
