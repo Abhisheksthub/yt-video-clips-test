@@ -106,6 +106,8 @@ requests such as “no zooms”, “snappy pacing” or “blurred background”
 
 ## Edit Studio
 
+**UGC Content** builds a short ad from a brief or a pasted script. The script is split into editable scenes. Each scene can use an uploaded photo or clip, or a generated image when `GEMINI_API_KEY` is set. Voiceover can be Gemini TTS, a local voice, or your own recording. The finished 9:16 ad, plus optional 1:1 and 16:9 versions, is saved to Saved Videos and can be opened in Edit Studio.
+
 **Edit Studio** lists finished clips from every job. **Edit this clip** opens the same editor: Automatic Edit, style presets (Viral/Hormozi, Podcast,
 Storytelling/Suspense, Cinematic, Minimal), and controls for zooms, B-roll, transitions, mood music, sound effects,
 caption styles, hook text, colour, pacing, and a CTA/logo. See [docs/EDITING_STYLES.md](docs/EDITING_STYLES.md).
@@ -154,6 +156,8 @@ app/downloader.py  yt-dlp                           app/instagram.py   Graph API
 app/upload.py      streamed raw-video uploads       app/style.py       style-prompt parameter overrides
 app/transcribe.py  Whisper (local/Groq)             app/trends.py      Google Trends/News research
 app/library.py     saved-videos index               app/publishers.py  posting platform registry
+app/ugc.py         UGC briefs, scripts, scenes      app/ugc_media.py   image and voice fallbacks
+app/ugc_render.py  UGC assembly and aspect variants
 app/llm.py         Gemini / Groq JSON clients       static/index.html  the website
 ```
 Job data lives in `data/jobs/<id>/` (source video, transcript, clips). Finished renders are copied into `data/saved/` and shown in Saved Videos. Download and Instagram posting happen there. Delete a job folder to remove a job; delete a saved video from the library to remove that finished file.

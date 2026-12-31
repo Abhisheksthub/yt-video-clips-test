@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import downloader, instagram, jobs, library, pipeline, publishers, render, studio, style, trends, upload
+from . import downloader, instagram, jobs, library, pipeline, publishers, render, studio, style, trends, ugc, ugc_media, ugc_render, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -193,6 +193,8 @@ def health():
         "pexels": bool(settings.pexels_api_key),
         "edit_presets": {k: v["label"] for k, v in studio.PRESETS.items()},
         "publishers": publishers.list_platforms(),
+        "ugc_voices": ugc_media.voice_options(),
+        "gemini_media": bool(settings.gemini_api_key),
     }
 
 
@@ -701,6 +703,203 @@ def saved_media(saved_id: str, ext: str):
     path = library.video_path(saved_id) if ext == "mp4" else library.thumb_path(saved_id)
     if not path.exists():
         raise HTTPException(404)
+    return FileResponse(path, media_type="video/mp4" if ext == "mp4" else "image/jpeg")
+
+
+def _ugc_or_404(project_id: str) -> dict:
+    if not ID_RE.match(project_id):
+        raise HTTPException(404, "UGC project not found")
+    project = ugc.get(project_id)
+    if not project:
+        raise HTTPException(404, "UGC project not found")
+    return project
+
+
+async def _save_ugc_upload(project_id: str, file: UploadFile, allowed: set[str], dest_name: str, limit_mb: int = 80) -> Path:
+    name = Path(file.filename or "upload").name
+    ext = Path(name).suffix.lower()
+    if ext not in allowed:
+        raise HTTPException(400, "Unsupported file type")
+    dest = ugc.project_dir(project_id) / dest_name
+    dest = dest.with_suffix(ext)
+    written = 0
+    with dest.open("wb") as out:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > limit_mb * 1024 * 1024:
+                dest.unlink(missing_ok=True)
+                raise HTTPException(413, "File is too large")
+            out.write(chunk)
+    await file.close()
+    if written == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, "Empty file")
+    return dest
+
+
+@app.get("/api/ugc")
+def list_ugc():
+    return {"projects": ugc.list_projects(), "voices": ugc_media.voice_options()}
+
+
+@app.post("/api/ugc")
+async def create_ugc(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Brief must be a JSON object")
+    return ugc.create(body)
+
+
+@app.get("/api/ugc/{project_id}")
+def get_ugc(project_id: str):
+    return _ugc_or_404(project_id)
+
+
+@app.patch("/api/ugc/{project_id}")
+async def patch_ugc(project_id: str, request: Request):
+    project = _ugc_or_404(project_id)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Update must be a JSON object")
+    fields = {}
+    if "brief" in body:
+        fields["brief"] = ugc.normalize_brief(body.get("brief") or {})
+        fields["title"] = fields["brief"].get("product") or project.get("title") or "Untitled ad"
+    if "voice" in body and isinstance(body["voice"], dict):
+        voice = dict(project.get("voice") or {})
+        voice.update({k: body["voice"][k] for k in ("mode", "voice", "speed") if k in body["voice"]})
+        fields["voice"] = voice
+    if "music" in body:
+        fields["music"] = str(body.get("music") or "")
+    if "cta_card" in body:
+        fields["cta_card"] = bool(body.get("cta_card"))
+    if "aspects" in body and isinstance(body["aspects"], list):
+        fields["aspects"] = [a for a in body["aspects"] if a in ugc_render.ASPECTS] or ["9:16"]
+    if "scenes" in body:
+        try:
+            return ugc.save_scenes(project_id, body.get("scenes") or [])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+    return ugc.update(project_id, **fields) if fields else project
+
+
+@app.delete("/api/ugc/{project_id}")
+def delete_ugc(project_id: str):
+    _ugc_or_404(project_id)
+    ugc.delete_project(project_id)
+    return {"ok": True}
+
+
+@app.post("/api/ugc/{project_id}/script")
+def ugc_script(project_id: str):
+    _ugc_or_404(project_id)
+    return ugc.generate_script(project_id)
+
+
+@app.post("/api/ugc/{project_id}/scenes/{scene_id}/regenerate")
+def ugc_regen_scene(project_id: str, scene_id: str):
+    _ugc_or_404(project_id)
+    try:
+        return ugc.regenerate_scene(project_id, scene_id)
+    except KeyError:
+        raise HTTPException(404, "Scene not found")
+
+
+@app.post("/api/ugc/{project_id}/scenes/{scene_id}/asset")
+async def ugc_scene_asset(project_id: str, scene_id: str, file: UploadFile = File(...)):
+    project = _ugc_or_404(project_id)
+    scene = next((s for s in project.get("scenes") or [] if s["id"] == scene_id), None)
+    if not scene:
+        raise HTTPException(404, "Scene not found")
+    dest = await _save_ugc_upload(project_id, file, ugc.IMAGE_EXTS | ugc.VIDEO_EXTS, f"assets/{scene_id}")
+    kind = "video" if dest.suffix.lower() in ugc.VIDEO_EXTS else "image"
+    scenes = project["scenes"]
+    for item in scenes:
+        if item["id"] == scene_id:
+            item["asset"] = str(dest)
+            item["asset_kind"] = kind
+    return ugc.update(project_id, scenes=scenes)
+
+
+@app.post("/api/ugc/{project_id}/scenes/{scene_id}/image")
+def ugc_scene_image(project_id: str, scene_id: str):
+    project = _ugc_or_404(project_id)
+    scene = next((s for s in project.get("scenes") or [] if s["id"] == scene_id), None)
+    if not scene:
+        raise HTTPException(404, "Scene not found")
+    dest = ugc.project_dir(project_id) / "assets" / f"{scene_id}.jpg"
+    made = ugc_media.generate_scene_image(scene.get("visual") or scene.get("line") or "", dest,
+                                          scene.get("on_screen") or scene.get("line") or "")
+    for item in project["scenes"]:
+        if item["id"] == scene_id:
+            item["asset"] = made["path"]
+            item["asset_kind"] = "image"
+            item["image_source"] = made["source"]
+    return ugc.update(project_id, scenes=project["scenes"])
+
+
+@app.get("/api/ugc/{project_id}/scenes/{scene_id}/asset")
+def ugc_scene_asset_file(project_id: str, scene_id: str):
+    project = _ugc_or_404(project_id)
+    scene = next((s for s in project.get("scenes") or [] if s["id"] == scene_id), None)
+    path = Path((scene or {}).get("asset") or "")
+    if not scene or not path.is_file():
+        raise HTTPException(404, "No visual for this scene")
+    media = "video/mp4" if path.suffix.lower() in ugc.VIDEO_EXTS else "image/jpeg"
+    if path.suffix.lower() == ".png":
+        media = "image/png"
+    elif path.suffix.lower() == ".webp":
+        media = "image/webp"
+    return FileResponse(path, media_type=media)
+
+
+@app.post("/api/ugc/{project_id}/voice")
+async def ugc_voice_upload(project_id: str, file: UploadFile = File(...)):
+    project = _ugc_or_404(project_id)
+    dest = await _save_ugc_upload(project_id, file, ugc.AUDIO_EXTS, "voiceover", limit_mb=40)
+    voice = dict(project.get("voice") or {})
+    voice["mode"] = "upload"
+    voice["file"] = str(dest)
+    return ugc.update(project_id, voice=voice)
+
+
+@app.post("/api/ugc/{project_id}/logo")
+async def ugc_logo(project_id: str, file: UploadFile = File(...)):
+    _ugc_or_404(project_id)
+    dest = await _save_ugc_upload(project_id, file, ugc.IMAGE_EXTS, "logo", limit_mb=8)
+    return ugc.update(project_id, logo=str(dest))
+
+
+@app.post("/api/ugc/{project_id}/render")
+def ugc_render_start(project_id: str):
+    project = _ugc_or_404(project_id)
+    if project.get("status") == "rendering":
+        raise HTTPException(409, "Already rendering")
+    if not project.get("scenes"):
+        raise HTTPException(400, "Generate a script first")
+    ugc.update(project_id, status="rendering", message="Queued", error="")
+
+    def _run():
+        try:
+            ugc_render.assemble(project_id)
+        except Exception as exc:
+            ugc.update(project_id, status="error", error=str(exc)[-500:], message="Render failed")
+
+    _job_pool.submit(_run)
+    return {"ok": True}
+
+
+@app.get("/api/ugc/{project_id}/ad.{ext}")
+def ugc_ad_file(project_id: str, ext: str, aspect: str = "9:16"):
+    project = _ugc_or_404(project_id)
+    if ext not in ("mp4", "jpg") or aspect not in ugc_render.ASPECTS:
+        raise HTTPException(404)
+    path = ugc.project_dir(project_id) / f"ad-{aspect.replace(':', 'x')}.{ext}"
+    if not path.is_file():
+        raise HTTPException(404, "Ad is not rendered yet")
     return FileResponse(path, media_type="video/mp4" if ext == "mp4" else "image/jpeg")
 
 
