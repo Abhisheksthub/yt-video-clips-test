@@ -6,6 +6,7 @@ FastAPI endpoints (with download/transcribe stubbed out) and the Instagram publi
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import campaigns, clipper, downloader, instagram, jobs, library, pipeline, render, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
+from app import campaigns, clipper, downloader, ig_oauth, instagram, jobs, library, pipeline, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -365,6 +366,10 @@ with TestClient(app) as client:
           "UI includes the UGC ad builder and Saved Videos")
     check("Generate strategy and calendar" in home.text and "Export CSV" in home.text,
           "UI includes the campaigns planner")
+    check("#/post" in home.text and "Post Content" in home.text and "Connect Instagram" in home.text,
+          "UI includes Post Content and Connect Instagram")
+    check("Delete whole job" in home.text and "Delete selected" in home.text,
+          "UI includes job and bulk saved-video deletion")
     check("Saved ✓ — view in Saved Videos" in home.text,
           "generation review points finished clips at Saved Videos")
     check(h.get("max_upload_mb") and ".mp4" in h.get("upload_extensions", []), "health reports upload limits")
@@ -681,7 +686,38 @@ with TestClient(app) as client:
     check(regen.status_code == 200 and regen.json()["scenes"][0]["line"], "scene regenerate returns a spoken line")
     spoken = tmp / "ugc-line.wav"
     tts = ugc_media.speak("Stop scrolling if this sounds familiar.", spoken, "local-en", 1.0)
-    check(spoken.is_file() and tts["source"] == "local" and tts["duration"] > 0.4, "local TTS fallback writes a voice line")
+    check(spoken.is_file() and tts["source"] in ("espeak", "macos", "edge", "gemini") and tts["duration"] > 0.4,
+          "local TTS fallback writes a voice line")
+    check(client.get("/api/health").json().get("ugc_voice_engine") in ("espeak", "macos", "edge", "gemini", "none"),
+          "health reports the UGC voice engine")
+    real_gemini, real_say, real_edge, real_espeak = ugc_media._gemini_tts, ugc_media._say_tts, ugc_media._edge_tts, ugc_media._espeak_tts
+    order = []
+    def fake_engine(name, ok):
+        def _inner(text, voice, dest):
+            order.append(name)
+            if ok:
+                dest.write_bytes(spoken.read_bytes())
+            return ok
+        return _inner
+    ugc_media._gemini_tts = fake_engine("gemini", False)
+    ugc_media._say_tts = fake_engine("macos", False)
+    ugc_media._edge_tts = lambda text, dest: order.append("edge") or False
+    ugc_media._espeak_tts = fake_engine("espeak", True)
+    settings.gemini_api_key = "test-key"
+    mocked = ugc_media.speak("Fallback line", tmp / "ugc-fallback.wav", "Kore", 1.0)
+    check(order == ["gemini", "macos", "edge", "espeak"] and mocked["source"] == "espeak",
+          "TTS fallback tries Gemini, macOS say, edge-tts, then espeak-ng")
+    ugc_media._espeak_tts = fake_engine("espeak", False)
+    try:
+        ugc_media.speak("No engine", tmp / "ugc-none.wav", "local-en", 1.0)
+        check(False, "missing voice engines should raise")
+    except RuntimeError as exc:
+        msg = str(exc)
+        check("GEMINI_API_KEY" in msg and "macOS" in msg and "brew install espeak-ng" in msg and "record or upload" in msg,
+              "missing voice engine error lists every option")
+    ugc_media._gemini_tts, ugc_media._say_tts = real_gemini, real_say
+    ugc_media._edge_tts, ugc_media._espeak_tts = real_edge, real_espeak
+    settings.gemini_api_key = ""
     img = client.post(f"/api/ugc/{pid}/scenes/{regen.json()['scenes'][0]['id']}/image")
     check(img.status_code == 200 and img.json()["scenes"][0].get("asset"), "scene image falls back to a styled text card")
     settings.music_dir = Path(__file__).parent / "assets" / "music"
@@ -711,6 +747,71 @@ with TestClient(app) as client:
           "UGC ad can be opened in Edit Studio")
     listed = client.get("/api/ugc").json()["projects"]
     check(any(p["id"] == pid for p in listed), "past UGC projects are listed")
+
+    messy = """
+# FocusBrew launch ad
+**Goal:** stop the scroll.
+1. **Hook (0 to 3 seconds):**
+> Stop scrolling if your afternoons disappear.
+A stressed founder at a desk looking at a laptop. Use a stock photo or generate it with Gemini.
+2. **Problem (3 to 8 seconds):**
+> I kept losing the day after lunch and the notes piled up on the desk while the calendar stayed messy and nobody answered.
+Visual: A screenshot of a messy calendar. Blur the names.
+3. Scene 3 - Solution
+> Then I tried FocusBrew and the afternoon came back, and I finished the work I had been putting off all week.
+Upload a product shot of the can.
+Script:
+> Try the starter pack today.
+"""
+    parsed = ugc.parse_custom_script(messy)
+    spoken = " ".join(s["line"] for s in parsed["scenes"]).lower()
+    visuals = " ".join(s["visual"] for s in parsed["scenes"]).lower()
+    check(parsed["scenes"] and all(s["line"] for s in parsed["scenes"]), "messy paste produces spoken scenes")
+    check("stop scrolling if your afternoons disappear" in spoken and "try the starter pack today" in spoken,
+          "quoted script lines become the voiceover")
+    check(all(bad not in spoken for bad in ("stock photo", "screenshot", "0 to 3", "gemini", "blur the names", "upload a product")),
+          "timings and visual directions stay out of the voiceover")
+    check("stock photo" in visuals and "screenshot" in visuals and "product shot" in visuals,
+          "visual directions land on scene prompts")
+    long_brief = {"product": "FocusBrew", "custom_script": messy, "length": 15, "tone": "premium"}
+    messy_proj = client.post("/api/ugc", json=long_brief).json()
+    messy_script = client.post(f"/api/ugc/{messy_proj['id']}/script").json()
+    check(messy_script.get("estimate", 0) > 15 * 1.25 and "longer" in (messy_script.get("message") or ""),
+          "preview warns when the spoken script is longer than the target")
+    tightened = client.post(f"/api/ugc/{messy_proj['id']}/tighten").json()
+    check(tightened.get("estimate", 99) < messy_script["estimate"], "tighten to fit shortens the spoken script")
+    settings.music_dir = Path(__file__).parent / "assets" / "music"
+    client.patch(f"/api/ugc/{messy_proj['id']}", json={"music": "auto", "voice": {"mode": "ai", "voice": "local-en", "speed": 1.2}})
+    client.post(f"/api/ugc/{messy_proj['id']}/render")
+    messy_done = {}
+    for _ in range(180):
+        messy_done = client.get(f"/api/ugc/{messy_proj['id']}").json()
+        if messy_done.get("status") in ("ready", "error"):
+            break
+        time.sleep(1)
+    check(messy_done.get("status") == "ready", f"messy UGC paste renders ({messy_done.get('error', '')})")
+    ad_path = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "ad-9x16.mp4"
+    check((messy_done.get("renders") or {}).get("9:16", {}).get("music") == "cinematic-ambient.mp3",
+          "premium tone picks the cinematic music bed")
+    voice_wav = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "render" / "voice.wav"
+    mix_wav = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "render" / "mix-check.wav"
+    subprocess.run(["ffmpeg", "-y", "-i", str(ad_path), "-ac", "1", "-ar", "44100", str(mix_wav)], capture_output=True)
+    def _rms(path):
+        proc = subprocess.run(["ffmpeg", "-i", str(path), "-af", "astats=metadata=1:reset=0", "-f", "null", "-"],
+                              capture_output=True, text=True)
+        vals = [float(x) for x in re.findall(r"RMS level dB: (-?[\d.]+)", proc.stderr)]
+        return vals[-1] if vals else -99
+    check(mix_wav.is_file() and voice_wav.is_file() and abs(_rms(mix_wav) - _rms(voice_wav)) > 0.4,
+          "final mix is not voice-only, so the music bed is present")
+    frame = Path(settings.data_dir) / "ugc" / messy_proj["id"] / "render" / "frame.rgb"
+    subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(ad_path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", str(frame)],
+                   capture_output=True)
+    raw = frame.read_bytes()
+    avg = sum(raw) / max(1, len(raw))
+    check(avg > 28, f"fallback visual is not a plain black screen (avg {avg:.1f})")
+    transcript = json.loads((Path(settings.jobs_dir) / messy_done["job_id"] / "transcript.json").read_text())
+    said = " ".join(seg["text"] for seg in transcript["segments"]).lower()
+    check("stock photo" not in said and "0 to 3" not in said, "captions use spoken lines only")
 
     # ---- Campaigns ----
     daily = campaigns.schedule_dates(campaigns.normalize({
@@ -761,6 +862,117 @@ with TestClient(app) as client:
     check(any(c["id"] == camp_id for c in client.get("/api/campaigns").json()["campaigns"]), "campaigns are listed")
     check(client.patch(f"/api/campaigns/{camp_id}", json={"archived": True}).json()["archived"] is True, "campaign can be archived")
     check(client.delete(f"/api/campaigns/{camp_id}").status_code == 200, "campaign can be deleted")
+
+    # ---- deletion removes files, and Instagram OAuth ----
+    usage = client.get("/api/storage").json()
+    check(usage.get("bytes", 0) > 0 and usage.get("label"), "storage usage reports data folder size")
+    clip_file = Path(settings.jobs_dir) / hi_id / "clips" / f"{hid}.mp4"
+    check(clip_file.is_file(), "highlight clip file exists before delete")
+    deleted_clip = client.delete(f"/api/jobs/{hi_id}/clips/{hid}?delete_saved=true")
+    check(deleted_clip.status_code == 200 and deleted_clip.json().get("freed_bytes", 0) > 0, "clip delete reports freed space")
+    check(not clip_file.exists(), "clip delete removes the rendered MP4")
+    check(library.find_by_clip(hi_id, hid) is None, "clip delete can also remove the saved copy")
+
+    busy_job = jobs.create_job("https://youtu.be/busy", {}, source="youtube")
+    jobs.update(busy_job["id"], status="running")
+    check(client.delete(f"/api/jobs/{busy_job['id']}").status_code == 409, "processing job cannot be deleted")
+    jobs.update(busy_job["id"], status="review")
+
+    link_camp = client.post("/api/campaigns", json={"name": "Link cleanup", "duration": 7, "start": "2026-02-01"}).json()
+    client.post(f"/api/campaigns/{link_camp['id']}/generate")
+    saved_left = next(v for v in client.get("/api/saved").json()["videos"] if v["job_id"] == full_id)
+    post_id = client.get(f"/api/campaigns/{link_camp['id']}").json()["posts"][0]["id"]
+    client.post(f"/api/campaigns/{link_camp['id']}/posts/{post_id}/attach", json={"saved_id": saved_left["id"]})
+    job_folder = Path(settings.jobs_dir) / saved_left["job_id"]
+    gone = client.delete(f"/api/jobs/{saved_left['job_id']}?delete_saved=true")
+    check(gone.status_code == 200 and not job_folder.exists(), "job delete removes the job folder")
+    check(library.get(saved_left["id"]) is None, "job delete also removes saved copies")
+    linked = client.get(f"/api/campaigns/{link_camp['id']}").json()["posts"][0]
+    check(linked.get("saved_id") == "", "campaign link is cleared when the saved video is deleted")
+
+    ugc_folder = Path(settings.data_dir) / "ugc" / pid
+    check(client.delete(f"/api/ugc/{pid}").status_code == 200 and not ugc_folder.exists(), "UGC project delete removes its folder")
+    try:
+        storage.remove_tree(Path(settings.data_dir).parent / "outside-delete")
+        check(False, "path traversal delete should fail")
+    except ValueError:
+        check(True, "delete refuses paths outside the data directory")
+
+    status = client.get("/api/instagram/status").json()
+    check(status["app_configured"] is False and status["setup_steps"] and "instagram.com/oauth" not in str(status),
+          "Instagram status shows the setup guide when the app is not configured")
+    guide = client.get("/api/instagram/connect").json()
+    check(guide.get("ok") is False and guide.get("setup_steps"), "Connect Instagram returns the setup guide when not configured")
+
+    settings.instagram_app_id = "app123"
+    settings.instagram_app_secret = "secret123"
+    settings.instagram_redirect_uri = "https://reelforge.ak3039370.workers.dev/api/instagram/callback"
+    started = client.get("/api/instagram/connect").json()
+    check(started.get("ok") and "instagram.com/oauth/authorize" in started["url"] and "instagram_business_content_publish" in started["url"],
+          "authorize URL includes publish scope")
+    state = ig_oauth._read().get("oauth_state")
+
+    class FakeResp:
+        def __init__(self, payload, status=200):
+            self.status_code = status
+            self._payload = payload
+            self.text = json.dumps(payload)
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def post(self, url, data=None):
+            assert "oauth/access_token" in url and data["code"] == "code123"
+            return FakeResp({"access_token": "short-token", "user_id": "1789"})
+        def get(self, url, params=None):
+            if "refresh_access_token" in url:
+                return FakeResp({"access_token": "refreshed-token", "expires_in": 5184000})
+            if url.endswith("/access_token"):
+                return FakeResp({"access_token": "long-token", "expires_in": 5184000})
+            if url.endswith("/me"):
+                return FakeResp({"user_id": "1789", "username": "demo_creator", "account_type": "BUSINESS",
+                                 "profile_picture_url": "https://example.com/p.jpg"})
+            return FakeResp({"error": {"message": "unexpected"}}, 400)
+
+    ig_oauth._client = lambda: FakeClient()
+    cb = client.get(f"/api/instagram/callback?code=code123&state={state}")
+    check(cb.status_code == 200 and "Instagram connected" in cb.text, "OAuth callback stores the long-lived token")
+    connected = client.get("/api/instagram/status").json()
+    check(connected["connected"] and connected["username"] == "demo_creator" and connected["account_type"] == "BUSINESS",
+          "connected Instagram account is shown without exposing the token")
+    check("long-token" not in json.dumps(connected) and "access_token" not in connected, "token stays server-side")
+    stored = ig_oauth._read()
+    stored["expires_at"] = time.time() + 60
+    ig_oauth._write(stored)
+    ig_oauth.refresh_if_needed()
+    check(ig_oauth._read().get("access_token") == "refreshed-token", "token refreshes before expiry")
+    stored = ig_oauth._read()
+    stored["access_token"] = "SECRET_TOKEN"
+    ig_oauth._write(stored)
+
+    settings.ig_user_id, settings.ig_access_token = "1789", "SECRET_TOKEN"
+    instagram._client = lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    post_target = client.get("/api/saved").json()["videos"][0]
+    posted = client.post(f"/api/saved/{post_target['id']}/publish?thumb_offset_ms=1200")
+    check(posted.status_code == 200, "Post Content publish accepted")
+    last = {}
+    for _ in range(30):
+        item = client.get(f"/api/saved/{post_target['id']}").json()
+        posts_ig = [p for p in item.get("posts") or [] if p.get("platform") == "instagram"]
+        last = posts_ig[-1] if posts_ig else {}
+        if last.get("status") in ("published", "error"):
+            break
+        time.sleep(0.4)
+    check(last.get("status") == "published", f"Post Content publish records history ({last})")
+    check(client.post("/api/instagram/disconnect").json()["connected"] is False, "disconnect clears the connected account")
+
+    ig_oauth._write({"oauth_state": "abc", "oauth_state_at": time.time()})
+    bad = client.get("/api/instagram/callback?code=code123&state=nope")
+    check(bad.status_code == 400, "OAuth callback rejects a mismatched state")
 
     # auth middleware
     settings.app_password = "pw123"

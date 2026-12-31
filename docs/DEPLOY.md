@@ -13,6 +13,8 @@ a Cloudflare Tunnel using a private Workers VPC connection, and the app refuses 
 
 **Live address:** https://reelforge.ak3039370.workers.dev (works from any device once your PC side is running)
 
+Instagram Login must redirect to an HTTPS URL. Use `https://reelforge.ak3039370.workers.dev/api/instagram/callback` as `INSTAGRAM_REDIRECT_URI`. The Worker forwards `/api/*`, including that callback, to the app on your PC.
+
 ## Every time you want to use it (on your PC)
 
 1. Start the tunnel (leave this window open):
@@ -63,8 +65,8 @@ the Cloudflare API, so nothing is blocked on this.
 ## Local checks
 
 ```bash
-python selftest.py                       # backend (203 checks)
-cd worker && npm install && npm test     # gateway against a real backend (28 checks)
+python selftest.py                       # backend (delete + Instagram checks included)
+cd worker && npm install && npm test     # gateway against a real backend (Instagram status included)
 ```
 
 ## Troubleshooting

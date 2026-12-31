@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import campaigns, downloader, instagram, jobs, library, pipeline, publishers, render, studio, style, trends, ugc, ugc_media, ugc_render, upload
+from . import campaigns, downloader, ig_oauth, instagram, jobs, library, pipeline, publishers, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -194,6 +194,8 @@ def health():
         "edit_presets": {k: v["label"] for k, v in studio.PRESETS.items()},
         "publishers": publishers.list_platforms(),
         "ugc_voices": ugc_media.voice_options(),
+        "ugc_voice_engine": ugc_media.active_engine(),
+        "ugc_voice_engine_label": ugc_media.engine_label(),
         "gemini_media": bool(settings.gemini_api_key),
     }
 
@@ -669,12 +671,102 @@ def edit_saved(saved_id: str, edit: SavedEdit):
 @app.delete("/api/saved/{saved_id}")
 def delete_saved(saved_id: str):
     _saved_or_404(saved_id)
-    library.delete(saved_id)
-    return {"ok": True}
+    freed = library.delete(saved_id)
+    return {"ok": True, "freed_bytes": freed, "freed": storage.human(freed), "storage": storage.usage()}
+
+
+@app.post("/api/saved/bulk-delete")
+async def bulk_delete_saved(request: Request):
+    body = await request.json()
+    ids = body.get("ids") if isinstance(body, dict) else None
+    if not isinstance(ids, list) or not ids:
+        raise HTTPException(400, "Select at least one saved video.")
+    freed = 0
+    for saved_id in ids:
+        if ID_RE.match(str(saved_id)) and library.get(str(saved_id)):
+            freed += library.delete(str(saved_id))
+    return {"ok": True, "freed_bytes": freed, "freed": storage.human(freed), "storage": storage.usage()}
+
+
+@app.get("/api/storage")
+def storage_usage():
+    return storage.usage()
+
+
+def _clip_files(job_id: str, clip_id: str) -> int:
+    folder = settings.jobs_dir / job_id / "clips"
+    freed = 0
+    for name in (f"{clip_id}.mp4", f"{clip_id}.prev.mp4", f"{clip_id}.jpg", f"{clip_id}.plan.json", f"{clip_id}.ass"):
+        freed += storage.remove_file(folder / name)
+    return freed
+
+
+@app.delete("/api/jobs/{job_id}/clips/{clip_id}")
+def delete_clip(job_id: str, clip_id: str, delete_saved: bool = True):
+    job, clip = _clip_or_404(job_id, clip_id)
+    if jobs.busy(job) or clip.get("status") == "rendering":
+        raise HTTPException(409, "This job is still processing. Wait for it to finish before deleting.")
+    freed = _clip_files(job_id, clip_id)
+    jobs.drop_clip(job_id, clip_id)
+    saved = library.find_by_clip(job_id, clip_id)
+    if delete_saved and saved:
+        freed += library.delete(saved["id"])
+    return {"ok": True, "freed_bytes": freed, "freed": storage.human(freed), "storage": storage.usage()}
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str, delete_saved: bool = True):
+    job = jobs.get_job(job_id) if ID_RE.match(job_id) else None
+    if not job:
+        raise HTTPException(404, "Job not found")
+    if jobs.busy(job):
+        raise HTTPException(409, "This job is still processing. Wait for it to finish before deleting.")
+    freed = 0
+    if delete_saved:
+        freed += library.delete_for_job(job_id)
+    jobs.drop_job(job_id)
+    freed += storage.remove_tree(settings.jobs_dir / job_id)
+    return {"ok": True, "freed_bytes": freed, "freed": storage.human(freed), "storage": storage.usage()}
+
+
+@app.get("/api/instagram/status")
+def instagram_status():
+    ig_oauth.refresh_if_needed()
+    status = ig_oauth.public_status()
+    status["ready"] = settings.instagram_configured
+    return status
+
+
+@app.get("/api/instagram/connect")
+def instagram_connect():
+    if not ig_oauth.app_configured():
+        status = ig_oauth.public_status()
+        return {"ok": False, "setup_steps": status["setup_steps"], "redirect_uri": status["redirect_uri"]}
+    return {"ok": True, "url": ig_oauth.authorize_url()}
+
+
+@app.get("/api/instagram/callback")
+def instagram_callback(code: str = "", state: str = "", error: str = ""):
+    if error:
+        return Response(f"Instagram login was cancelled: {error}", status_code=400)
+    try:
+        ig_oauth.finish(code, state)
+    except Exception as exc:
+        return Response(str(exc), status_code=400)
+    return Response("<!doctype html><meta charset=utf-8><title>Instagram connected</title>"
+                    "<body style='font-family:sans-serif;background:#0a0a0f;color:#f3f3f8;padding:40px'>"
+                    "<h1>Instagram connected</h1><p><a href='/#/post' style='color:#ffb347'>Back to Post Content</a></p>",
+                    media_type="text/html")
+
+
+@app.post("/api/instagram/disconnect")
+def instagram_disconnect():
+    ig_oauth.disconnect()
+    return ig_oauth.public_status()
 
 
 @app.post("/api/saved/{saved_id}/publish")
-def publish_saved(saved_id: str, platform: str = "instagram"):
+def publish_saved(saved_id: str, platform: str = "instagram", thumb_offset_ms: int = 1500):
     item = _saved_or_404(saved_id)
     spec = publishers.get_platform(platform)
     if not spec:
@@ -684,14 +776,14 @@ def publish_saved(saved_id: str, platform: str = "instagram"):
     if platform != "instagram":
         raise HTTPException(400, "Only Instagram posting is available.")
     if not settings.instagram_configured:
-        raise HTTPException(400, "Instagram isn't connected yet. Add IG_USER_ID and IG_ACCESS_TOKEN to .env.")
+        raise HTTPException(400, "Connect Instagram first, or add a manual token in Advanced.")
     last = library.latest_post(item, "instagram")
     if last.get("status") in ("publishing", "published"):
         raise HTTPException(409, "Already published or publishing")
     if not library.video_path(saved_id).is_file():
         raise HTTPException(404, "Saved video file is missing")
     pipeline.start_saved_publish(saved_id)
-    _pub_pool.submit(pipeline.publish_saved, saved_id)
+    _pub_pool.submit(pipeline.publish_saved, saved_id, thumb_offset_ms)
     return {"ok": True}
 
 
@@ -797,6 +889,28 @@ def delete_ugc(project_id: str):
 def ugc_script(project_id: str):
     _ugc_or_404(project_id)
     return ugc.generate_script(project_id)
+
+
+@app.post("/api/ugc/{project_id}/tighten")
+def ugc_tighten(project_id: str):
+    _ugc_or_404(project_id)
+    return ugc.tighten_scenes(project_id)
+
+
+@app.post("/api/ugc/{project_id}/images")
+def ugc_missing_images(project_id: str):
+    project = _ugc_or_404(project_id)
+    scenes = project.get("scenes") or []
+    for scene in scenes:
+        if scene.get("asset") and Path(scene["asset"]).is_file():
+            continue
+        dest = ugc.project_dir(project_id) / "assets" / f"{scene['id']}.jpg"
+        made = ugc_media.generate_scene_image(scene.get("visual") or scene.get("line") or "", dest,
+                                              scene.get("on_screen") or scene.get("line") or "")
+        scene["asset"] = made["path"]
+        scene["asset_kind"] = "image"
+        scene["image_source"] = made["source"]
+    return ugc.update(project_id, scenes=scenes, message="Missing scene visuals are ready.")
 
 
 @app.post("/api/ugc/{project_id}/scenes/{scene_id}/regenerate")

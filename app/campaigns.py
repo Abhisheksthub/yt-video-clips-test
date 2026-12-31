@@ -532,6 +532,43 @@ def export_markdown(campaign_id: str) -> str:
     return "\n".join(lines)
 
 
+def unlink_saved(saved_id: str) -> None:
+    for path in campaigns_dir().glob("*/campaign.json"):
+        try:
+            campaign = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        changed = False
+        for post in campaign.get("posts") or []:
+            if post.get("saved_id") == saved_id:
+                post["saved_id"] = ""
+                post["thumb_url"] = ""
+                post["job_id"] = ""
+                post["clip_id"] = ""
+                changed = True
+        if changed:
+            campaign["updated"] = time.time()
+            with _lock:
+                _write(campaign)
+
+
+def mark_posted_for_saved(saved_id: str) -> None:
+    for path in campaigns_dir().glob("*/campaign.json"):
+        try:
+            campaign = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        changed = False
+        for post in campaign.get("posts") or []:
+            if post.get("saved_id") == saved_id and post.get("status") != "posted":
+                post["status"] = "posted"
+                changed = True
+        if changed:
+            campaign["updated"] = time.time()
+            with _lock:
+                _write(campaign)
+
+
 def delete(campaign_id: str) -> None:
     folder = campaigns_dir() / campaign_id
     if not folder.exists():

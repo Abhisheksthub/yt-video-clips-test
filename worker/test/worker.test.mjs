@@ -118,6 +118,8 @@ check(r.status === 200 && homeHtml.includes("ReelForge") && homeHtml.includes("S
   "signed-in user gets the sidebar website");
 r = await req("/edit/aaaaaaaaaaaa/bbbbbbbbbbbb", { headers: auth });
 check(r.status === 200 && (await r.text()).includes("Edit Studio"), "Edit Studio route is served through the gateway");
+r = await req("/api/instagram/status", { headers: auth });
+check(r.status === 200 && (await r.json()).setup_steps, "Instagram status and OAuth setup reach the backend through the gateway");
 r = await req("/api/health", { headers: auth });
 const health = await r.json();
 check(r.status === 200 && health.ffmpeg === true && health.password_protected === true, "API call reaches the backend with the origin secret");

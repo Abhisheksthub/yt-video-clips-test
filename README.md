@@ -48,6 +48,16 @@ Quality is noticeably lower, with no AI-written hooks or trend matching.
 
 No plugins are needed. There is nothing to install in your browser.
 
+## Delete videos and jobs
+
+Saved Videos, recent jobs, clip review, Edit Studio, and UGC projects can delete the actual files under `data/`. A job delete can also remove saved copies from that job. A job that is still processing is refused until it finishes. Saved Videos shows how much space `data/` uses.
+
+## Post Content
+
+**Post Content** connects Instagram with Instagram Login. Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_REDIRECT_URI` once. The redirect URI must be HTTPS, for example `https://reelforge.ak3039370.workers.dev/api/instagram/callback`. The Worker forwards that callback to the app. Local OAuth needs an HTTPS tunnel or the Worker URL, because Instagram rejects a plain localhost redirect. If the Meta app is not configured, the page shows the setup steps. A manual `IG_USER_ID` and `IG_ACCESS_TOKEN` still work as an advanced fallback.
+
+Before other people can connect, Meta needs app review for `instagram_business_content_publish`, and business verification if Meta asks for it. While the app is in Development, only testers can connect.
+
 ## Connect Instagram
 
 1. Your Instagram must be a **Professional** account (Business or Creator).
@@ -108,7 +118,7 @@ requests such as “no zooms”, “snappy pacing” or “blurred background”
 
 **Campaigns** plans a posting calendar from a brief. Strategy and scripts use Gemini or Groq when a key is set, otherwise a deterministic offline plan. Each post can be edited, rescheduled, handed to the UGC builder, or linked to a Saved Video. Export the calendar as CSV or Markdown. Marking a post as posted is manual.
 
-**UGC Content** builds a short ad from a brief or a pasted script. The script is split into editable scenes. Each scene can use an uploaded photo or clip, or a generated image when `GEMINI_API_KEY` is set. Voiceover can be Gemini TTS, a local voice, or your own recording. The finished 9:16 ad, plus optional 1:1 and 16:9 versions, is saved to Saved Videos and can be opened in Edit Studio.
+**UGC Content** builds a short ad from a brief or a pasted script. The script is split into editable scenes. Each scene can use an uploaded photo or clip, or a generated image when `GEMINI_API_KEY` is set. Voiceover tries Gemini TTS, then the macOS `say` voice, then edge-tts if installed, then espeak-ng. You can also record or upload your own voiceover. The finished 9:16 ad, plus optional 1:1 and 16:9 versions, is saved to Saved Videos and can be opened in Edit Studio.
 
 **Edit Studio** lists finished clips from every job. **Edit this clip** opens the same editor: Automatic Edit, style presets (Viral/Hormozi, Podcast,
 Storytelling/Suspense, Cinematic, Minimal), and controls for zooms, B-roll, transitions, mood music, sound effects,
