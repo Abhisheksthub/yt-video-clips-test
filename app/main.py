@@ -194,6 +194,8 @@ def health():
         "edit_presets": {k: v["label"] for k, v in studio.PRESETS.items()},
         "publishers": publishers.list_platforms(),
         "ugc_voices": ugc_media.voice_options(),
+        "ugc_voice_engine": ugc_media.active_engine(),
+        "ugc_voice_engine_label": ugc_media.engine_label(),
         "gemini_media": bool(settings.gemini_api_key),
     }
 

@@ -118,7 +118,7 @@ requests such as “no zooms”, “snappy pacing” or “blurred background”
 
 **Campaigns** plans a posting calendar from a brief. Strategy and scripts use Gemini or Groq when a key is set, otherwise a deterministic offline plan. Each post can be edited, rescheduled, handed to the UGC builder, or linked to a Saved Video. Export the calendar as CSV or Markdown. Marking a post as posted is manual.
 
-**UGC Content** builds a short ad from a brief or a pasted script. The script is split into editable scenes. Each scene can use an uploaded photo or clip, or a generated image when `GEMINI_API_KEY` is set. Voiceover can be Gemini TTS, a local voice, or your own recording. The finished 9:16 ad, plus optional 1:1 and 16:9 versions, is saved to Saved Videos and can be opened in Edit Studio.
+**UGC Content** builds a short ad from a brief or a pasted script. The script is split into editable scenes. Each scene can use an uploaded photo or clip, or a generated image when `GEMINI_API_KEY` is set. Voiceover tries Gemini TTS, then the macOS `say` voice, then edge-tts if installed, then espeak-ng. You can also record or upload your own voiceover. The finished 9:16 ad, plus optional 1:1 and 16:9 versions, is saved to Saved Videos and can be opened in Edit Studio.
 
 **Edit Studio** lists finished clips from every job. **Edit this clip** opens the same editor: Automatic Edit, style presets (Viral/Hormozi, Podcast,
 Storytelling/Suspense, Cinematic, Minimal), and controls for zooms, B-roll, transitions, mood music, sound effects,

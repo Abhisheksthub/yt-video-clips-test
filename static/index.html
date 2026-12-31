@@ -243,6 +243,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
           <input type="file" id="ugcVoiceFile" accept="audio/*,.webm,.mp3,.wav,.m4a" class="hidden">
           <input type="file" id="ugcLogoFile" accept=".png,.jpg,.jpeg,.webp,image/*" class="hidden">
           <p class="hint" id="ugcVoiceNote">AI voice is used unless you record or upload your own.</p>
+          <p class="hint" id="ugcEngineNote"></p>
           <label class="check"><input type="checkbox" id="ugcAspect11"><span>Also render 1:1</span></label>
           <label class="check"><input type="checkbox" id="ugcAspect169"><span>Also render 16:9</span></label>
           <label class="check"><input type="checkbox" id="ugcCta" checked><span>CTA end card</span></label>
@@ -968,6 +969,12 @@ function fillBrief(brief) {
 function fillVoices() {
   const voices = health.ugc_voices || [];
   $("ugcVoice").innerHTML = voices.map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join("") || '<option value="local-en">Local English</option>';
+  if ($("ugcEngineNote")) {
+    const label = health.ugc_voice_engine_label || "no voice engine";
+    $("ugcEngineNote").textContent = health.ugc_voice_engine === "none"
+      ? "No voice engine is ready. Add GEMINI_API_KEY to .env, use a macOS voice, install edge-tts or espeak-ng, or record/upload your own voiceover."
+      : "Voice engine for the next render: " + label + ".";
+  }
   const tracks = health.music_tracks || [];
   $("ugcMusic").innerHTML = '<option value="auto">Auto</option><option value="">None</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
 }

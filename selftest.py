@@ -685,7 +685,38 @@ with TestClient(app) as client:
     check(regen.status_code == 200 and regen.json()["scenes"][0]["line"], "scene regenerate returns a spoken line")
     spoken = tmp / "ugc-line.wav"
     tts = ugc_media.speak("Stop scrolling if this sounds familiar.", spoken, "local-en", 1.0)
-    check(spoken.is_file() and tts["source"] == "local" and tts["duration"] > 0.4, "local TTS fallback writes a voice line")
+    check(spoken.is_file() and tts["source"] in ("espeak", "macos", "edge", "gemini") and tts["duration"] > 0.4,
+          "local TTS fallback writes a voice line")
+    check(client.get("/api/health").json().get("ugc_voice_engine") in ("espeak", "macos", "edge", "gemini", "none"),
+          "health reports the UGC voice engine")
+    real_gemini, real_say, real_edge, real_espeak = ugc_media._gemini_tts, ugc_media._say_tts, ugc_media._edge_tts, ugc_media._espeak_tts
+    order = []
+    def fake_engine(name, ok):
+        def _inner(text, voice, dest):
+            order.append(name)
+            if ok:
+                dest.write_bytes(spoken.read_bytes())
+            return ok
+        return _inner
+    ugc_media._gemini_tts = fake_engine("gemini", False)
+    ugc_media._say_tts = fake_engine("macos", False)
+    ugc_media._edge_tts = lambda text, dest: order.append("edge") or False
+    ugc_media._espeak_tts = fake_engine("espeak", True)
+    settings.gemini_api_key = "test-key"
+    mocked = ugc_media.speak("Fallback line", tmp / "ugc-fallback.wav", "Kore", 1.0)
+    check(order == ["gemini", "macos", "edge", "espeak"] and mocked["source"] == "espeak",
+          "TTS fallback tries Gemini, macOS say, edge-tts, then espeak-ng")
+    ugc_media._espeak_tts = fake_engine("espeak", False)
+    try:
+        ugc_media.speak("No engine", tmp / "ugc-none.wav", "local-en", 1.0)
+        check(False, "missing voice engines should raise")
+    except RuntimeError as exc:
+        msg = str(exc)
+        check("GEMINI_API_KEY" in msg and "macOS" in msg and "brew install espeak-ng" in msg and "record or upload" in msg,
+              "missing voice engine error lists every option")
+    ugc_media._gemini_tts, ugc_media._say_tts = real_gemini, real_say
+    ugc_media._edge_tts, ugc_media._espeak_tts = real_edge, real_espeak
+    settings.gemini_api_key = ""
     img = client.post(f"/api/ugc/{pid}/scenes/{regen.json()['scenes'][0]['id']}/image")
     check(img.status_code == 200 and img.json()["scenes"][0].get("asset"), "scene image falls back to a styled text card")
     settings.music_dir = Path(__file__).parent / "assets" / "music"
