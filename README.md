@@ -88,7 +88,9 @@ strong source videos, so review every clip, edit the hook or caption, and post a
 
 ## Raw video uploads
 
-Switch the form to **Upload Raw Video** and drop an `.mp4`, `.mov`, `.mkv`, `.webm` or `.m4v` file. Two modes:
+The sidebar has **YouTube URL**, **Upload Raw Video**, **Edit Studio**, **UGC Content**, and **Saved Videos**. Hash routes such as `#/saved` keep each view linkable.
+
+Open **Upload Raw Video** and drop an `.mp4`, `.mov`, `.mkv`, `.webm` or `.m4v` file. Two modes:
 
 - **Full Reel Edit** — the whole video (optional trim start/end) becomes one 9:16 Reel: jump cuts, punch-in zooms,
   karaoke captions, optional 3-second hook, progress bar, optional ducked music, loudness normalisation. Hook, caption
@@ -104,7 +106,7 @@ requests such as “no zooms”, “snappy pacing” or “blurred background”
 
 ## Edit Studio
 
-Each finished clip has **Edit this clip**. That opens Edit Studio: Automatic Edit, style presets (Viral/Hormozi, Podcast,
+**Edit Studio** lists finished clips from every job. **Edit this clip** opens the same editor: Automatic Edit, style presets (Viral/Hormozi, Podcast,
 Storytelling/Suspense, Cinematic, Minimal), and controls for zooms, B-roll, transitions, mood music, sound effects,
 caption styles, hook text, colour, pacing, and a CTA/logo. See [docs/EDITING_STYLES.md](docs/EDITING_STYLES.md).
 
@@ -151,6 +153,7 @@ app/pipeline.py    stage orchestration              app/render.py      FFmpeg + 
 app/downloader.py  yt-dlp                           app/instagram.py   Graph API publishing
 app/upload.py      streamed raw-video uploads       app/style.py       style-prompt parameter overrides
 app/transcribe.py  Whisper (local/Groq)             app/trends.py      Google Trends/News research
+app/library.py     saved-videos index               app/publishers.py  posting platform registry
 app/llm.py         Gemini / Groq JSON clients       static/index.html  the website
 ```
-Job data lives in `data/jobs/<id>/` (source video, transcript, clips). Delete a folder to remove a job.
+Job data lives in `data/jobs/<id>/` (source video, transcript, clips). Finished renders are copied into `data/saved/` and shown in Saved Videos. Download and Instagram posting happen there. Delete a job folder to remove a job; delete a saved video from the library to remove that finished file.

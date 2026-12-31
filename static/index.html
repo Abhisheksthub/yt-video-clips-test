@@ -6,22 +6,35 @@
 <title>ReelForge · YouTube or raw video to Instagram Reels</title>
 <style>
 :root{--bg:#0a0a0f;--panel:#13131b;--panel2:#1a1a25;--line:#2a2a3a;--text:#f3f3f8;--muted:#9696ad;
---accent:#ff5c8a;--accent2:#ffb347;--ok:#35d49a;--bad:#ff6b6b;--warn:#ffc24b;--radius:16px}
+--accent:#ff5c8a;--accent2:#ffb347;--ok:#35d49a;--bad:#ff6b6b;--warn:#ffc24b;--radius:16px;--side:248px}
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(1200px 500px at 80% -10%,#2a1230 0,transparent 60%),var(--bg);color:var(--text);
 font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
-.wrap{max-width:1080px;margin:0 auto;padding:28px 18px 80px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:22px}
-.logo{font-weight:800;font-size:22px;letter-spacing:-.02em}
+.app{display:flex;min-height:100vh}
+.side{width:var(--side);flex:0 0 var(--side);background:#0e0e16;border-right:1px solid var(--line);
+padding:22px 14px;display:flex;flex-direction:column;gap:18px;position:sticky;top:0;height:100vh}
+.logo{font-weight:800;font-size:22px;letter-spacing:-.02em;padding:0 8px}
 .logo span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.nav{display:flex;flex-direction:column;gap:6px}
+.nav a{display:block;padding:10px 12px;border-radius:12px;color:var(--muted);text-decoration:none;font-weight:600}
+.nav a:hover{background:var(--panel2);color:var(--text)}
+.nav a.on{background:linear-gradient(90deg,rgba(255,92,138,.18),rgba(255,179,71,.12));color:var(--text);border:1px solid #3a2a38}
+.side small{color:var(--muted);padding:0 8px;margin-top:auto}
+.main{flex:1;min-width:0}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:18px 22px 0}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
 .chip{font-size:12px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--muted)}
 .chip b{color:var(--text);font-weight:600}
 .chip.ok{border-color:#1f5a47}.chip.warn{border-color:#6b5320}.chip.bad{border-color:#6b2a2a}
+.wrap{max-width:1080px;padding:18px 22px 80px}
+.menu{display:none;background:var(--panel2);color:var(--text);border:1px solid var(--line);padding:8px 12px}
+.scrim{display:none}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:18px}
+h1{margin:0 0 6px;font-size:22px;letter-spacing:-.02em}
 h2{margin:0 0 12px;font-size:16px;letter-spacing:-.01em}
+.lead{color:var(--muted);margin:0 0 16px}
 label{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px}
-input[type=text],input[type=number],input[type=color],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+input[type=text],input[type=search],input[type=number],input[type=color],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
 border-radius:10px;padding:10px 12px;font:inherit;outline:none}
 input[type=color]{padding:4px;height:42px}
 input[type=range]{width:100%;accent-color:var(--accent)}
@@ -50,8 +63,9 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
 .clip{background:var(--panel2);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
 .vid{aspect-ratio:9/16;background:#000;position:relative;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px}
-.vid video{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
-.score{position:absolute;top:10px;left:10px;z-index:2;background:rgba(0,0,0,.65);padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700}
+.vid video,.vid img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.score,.badge{position:absolute;top:10px;left:10px;z-index:2;background:rgba(0,0,0,.65);padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700}
+.badge{left:auto;right:10px}
 .cbody{padding:12px;display:flex;flex-direction:column;gap:9px}
 .cbody textarea{min-height:110px;font-size:13.5px}
 .why{font-size:12.5px;color:var(--muted)}
@@ -64,10 +78,9 @@ a{color:var(--accent2)}
 .hist small{color:var(--muted)}
 details summary{cursor:pointer;color:var(--muted);font-size:13px}
 pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;overflow:auto;background:var(--panel2);padding:10px;border-radius:10px}
-.hidden{display:none}
-.tabs{display:flex;gap:8px;margin-bottom:14px}
-.tabs button{flex:1;background:var(--panel2);color:var(--text);border:1px solid var(--line)}
-.tabs button.on{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#12060a;border-color:transparent}
+.hidden{display:none !important}
+.view{display:none}
+.view.on{display:block}
 .drop{border:1.5px dashed var(--line);border-radius:14px;padding:22px 16px;text-align:center;background:var(--panel2);cursor:pointer}
 .drop.over{border-color:var(--accent);background:#221824}
 .drop strong{display:block;margin-bottom:4px}
@@ -81,96 +94,173 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 .musicbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .musicbar select{flex:1;min-width:140px}
 .musicbar button{padding:8px 12px;font-size:13px}
-@media (max-width:640px){.modes{grid-template-columns:1fr}}
+.toolbar{display:grid;gap:10px;grid-template-columns:1fr 180px;margin-bottom:14px}
+.flow{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-top:8px}
+.flow div{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px}
+.flow b{display:block;margin-bottom:4px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.actions a,.actions button{font-size:13px}
+@media (max-width:860px){
+  .side{position:fixed;z-index:20;transform:translateX(-105%);transition:transform .2s}
+  .side.open{transform:none}
+  .menu{display:inline-flex}
+  .scrim{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:15}
+  .scrim.on{display:block}
+  .toolbar{grid-template-columns:1fr}
+}
+@media (max-width:640px){.modes{grid-template-columns:1fr}.wrap,.top{padding-left:14px;padding-right:14px}}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
+<div class="app">
+  <aside class="side" id="side">
     <div class="logo">Reel<span>Forge</span></div>
-    <div class="chips"><span id="chips" style="display:contents"></span><a class="chip" href="/logout" id="logout" style="display:none;text-decoration:none">Sign out</a></div>
-  </header>
-
-  <div class="card">
-    <h2>1 · Choose a source</h2>
-    <div class="tabs">
-      <button type="button" id="tabYt" class="on">YouTube URL</button>
-      <button type="button" id="tabUp">Upload Raw Video</button>
+    <nav class="nav" id="nav">
+      <a href="#/youtube" data-route="youtube">YouTube URL</a>
+      <a href="#/upload" data-route="upload">Upload Raw Video</a>
+      <a href="#/edit" data-route="edit">Edit Studio</a>
+      <a href="#/ugc" data-route="ugc">UGC Content</a>
+      <a href="#/saved" data-route="saved">Saved Videos</a>
+    </nav>
+    <small>Finished Reels live in Saved Videos.</small>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <div class="main">
+    <div class="top">
+      <button type="button" class="menu" id="menuBtn" aria-label="Open menu">☰ Menu</button>
+      <div class="chips"><span id="chips" style="display:contents"></span><a class="chip" href="/logout" id="logout" style="display:none;text-decoration:none">Sign out</a></div>
     </div>
-
-    <div id="ytPane">
-      <label for="url">YouTube video URL</label>
-      <input type="text" id="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
-    </div>
-
-    <div id="upPane" class="hidden">
-      <div class="drop" id="drop">
-        <strong>Drop a video here, or click to browse</strong>
-        <small>MP4, MOV, MKV, WEBM or M4V</small>
-        <div class="msg" id="fileName">No file selected</div>
-      </div>
-      <input type="file" id="file" accept=".mp4,.mov,.mkv,.webm,.m4v,video/mp4,video/quicktime,video/webm,video/x-matroska" class="hidden">
-      <div class="bar hidden" id="upBarWrap" style="margin-top:10px"><i id="upBar" style="width:0"></i></div>
-      <div class="msg" id="upMsg"></div>
-      <div class="hint" id="upLimit"></div>
-      <div class="modes">
-        <div class="mode on" data-mode="full" id="modeFull"><b>Full Reel Edit</b><small>Edit the whole video into one polished 9:16 Reel.</small></div>
-        <div class="mode" data-mode="highlights" id="modeHi"><b>Highlight Clips</b><small>Find 1–8 self-contained moments and render each as a Reel.</small></div>
-      </div>
-      <div id="fullOpts" class="row">
-        <div><label for="trimStart">Trim start (s, optional)</label><input type="number" id="trimStart" value="0" min="0" step="0.1"></div>
-        <div><label for="trimEnd">Trim end (s, optional)</label><input type="number" id="trimEnd" value="" min="0" step="0.1" placeholder="end of video"></div>
-        <div><label for="userHook">Hook override (optional)</label><input type="text" id="userHook" maxlength="120" placeholder="AI writes this if blank"></div>
-        <div><label for="userCaption">Caption override (optional)</label><input type="text" id="userCaption" maxlength="2200" placeholder="AI writes this if blank"></div>
-        <div><label for="userTags">Hashtags override (optional)</label><input type="text" id="userTags" placeholder="#money #tips"></div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div><label for="niche">Niche / keywords (optional)</label><input type="text" id="niche" placeholder="finance, fitness…"></div>
-      <div id="numWrap"><label for="num">Number of clips</label><input type="number" id="num" value="3" min="1" max="8"></div>
-      <div id="minWrap"><label for="minl">Min length (s)</label><input type="number" id="minl" value="20" min="8" max="90"></div>
-      <div id="maxWrap"><label for="maxl">Max length (s)</label><input type="number" id="maxl" value="60" min="15" max="180"></div>
-      <div><label for="lang">Spoken language (optional)</label><input type="text" id="lang" placeholder="auto  ·  en, hi…" maxlength="8"></div>
-    </div>
-
-    <label for="style" style="margin-top:14px">Edit instructions / style prompt (optional)</label>
-    <textarea id="style" maxlength="1000" placeholder="e.g. snappy pacing, punchy curiosity hook, casual Hinglish caption, no zooms"></textarea>
-
-    <details style="margin-top:14px" open>
-      <summary>Editing controls</summary>
-      <div class="row">
-        <div><label for="reframe">Reframe to 9:16</label>
-          <select id="reframe"><option value="smart">Smart (faces)</option><option value="fill">Centre crop</option><option value="blur">Blurred background</option></select></div>
-        <div><label for="gap">Silence threshold (s)</label><input type="number" id="gap" value="0.45" min="0.15" max="2" step="0.05"></div>
-        <div><label for="mvol">Music volume</label><input type="range" id="mvol" min="0" max="100" value="28"><div class="hint" id="mvolLbl">28%</div></div>
-        <div><label for="capColor">Caption highlight</label><input type="color" id="capColor" value="#ffd600"></div>
-        <div><label for="capSize">Caption font size</label><input type="number" id="capSize" value="80" min="40" max="140"></div>
-        <div><label for="capPos">Caption height</label><input type="range" id="capPos" min="120" max="900" value="430"><div class="hint" id="capPosLbl">430 (higher = further up)</div></div>
-      </div>
-      <div style="margin-top:12px">
-        <label for="music">Background music</label>
-        <div class="musicbar">
-          <select id="music"><option value="">None</option></select>
-          <button type="button" class="ghost" id="previewMusic">Preview</button>
-          <button type="button" class="ghost" id="uploadMusicBtn">+ Upload music</button>
+    <div class="wrap">
+      <section class="view" id="view-youtube">
+        <h1>YouTube URL</h1>
+        <p class="lead">Paste a link, pick clips, and review the renders. Finished files are saved automatically.</p>
+        <div class="card">
+          <label for="url">YouTube video URL</label>
+          <input type="text" id="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
+          <div id="ytSlot"></div>
         </div>
-        <input type="file" id="musicFile" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/*" class="hidden">
-        <audio id="musicPreview" preload="none"></audio>
-      </div>
-      <label class="check"><input type="checkbox" id="tighten" checked><span>Jump cuts / silence removal<small>Cuts silences longer than the threshold and filler words (um, uh).</small></span></label>
-      <label class="check"><input type="checkbox" id="zoom" checked><span>Punch-in zooms<small>Alternates close-ups and wide shots so the video never feels static.</small></span></label>
-      <label class="check"><input type="checkbox" id="captions" checked><span>Karaoke captions<small>Word-by-word captions with the active word highlighted.</small></span></label>
-      <label class="check"><input type="checkbox" id="hookOn" checked><span>Hook overlay<small>Shows the on-screen hook over the first 3 seconds.</small></span></label>
-      <label class="check"><input type="checkbox" id="pbar" checked><span>Progress bar<small>A thin bar that keeps people watching to the end.</small></span></label>
-    </details>
+        <div id="ytJob"></div>
+      </section>
 
-    <label class="check"><input type="checkbox" id="rights"><span>I own this video or have permission to reuse it on Instagram.<small>Reposting other people's content can get your account struck. Use your own or licensed videos.</small></span></label>
-    <label class="check"><input type="checkbox" id="auto"><span>Auto-post the top-scoring clip to Instagram when ready<small>Otherwise you review every clip first (recommended).</small></span></label>
-    <button class="big" id="go">Generate Reels</button>
-    <div class="err" id="formErr"></div>
+      <section class="view" id="view-upload">
+        <h1>Upload Raw Video</h1>
+        <p class="lead">Drop a file, choose Full Reel Edit or Highlight Clips, then review. Finished files go to Saved Videos.</p>
+        <div class="card">
+          <div class="drop" id="drop">
+            <strong>Drop a video here, or click to browse</strong>
+            <small>MP4, MOV, MKV, WEBM or M4V</small>
+            <div class="msg" id="fileName">No file selected</div>
+          </div>
+          <input type="file" id="file" accept=".mp4,.mov,.mkv,.webm,.m4v,video/mp4,video/quicktime,video/webm,video/x-matroska" class="hidden">
+          <div class="bar hidden" id="upBarWrap" style="margin-top:10px"><i id="upBar" style="width:0"></i></div>
+          <div class="msg" id="upMsg"></div>
+          <div class="hint" id="upLimit"></div>
+          <div class="modes">
+            <div class="mode on" data-mode="full" id="modeFull"><b>Full Reel Edit</b><small>Edit the whole video into one polished 9:16 Reel.</small></div>
+            <div class="mode" data-mode="highlights" id="modeHi"><b>Highlight Clips</b><small>Find 1–8 self-contained moments and render each as a Reel.</small></div>
+          </div>
+          <div id="fullOpts" class="row">
+            <div><label for="trimStart">Trim start (s, optional)</label><input type="number" id="trimStart" value="0" min="0" step="0.1"></div>
+            <div><label for="trimEnd">Trim end (s, optional)</label><input type="number" id="trimEnd" value="" min="0" step="0.1" placeholder="end of video"></div>
+            <div><label for="userHook">Hook override (optional)</label><input type="text" id="userHook" maxlength="120" placeholder="AI writes this if blank"></div>
+            <div><label for="userCaption">Caption override (optional)</label><input type="text" id="userCaption" maxlength="2200" placeholder="AI writes this if blank"></div>
+            <div><label for="userTags">Hashtags override (optional)</label><input type="text" id="userTags" placeholder="#money #tips"></div>
+          </div>
+          <div id="upSlot"></div>
+        </div>
+        <div id="upJob"></div>
+      </section>
+
+      <section class="view" id="view-edit">
+        <h1>Edit Studio</h1>
+        <p class="lead">Open any finished clip from YouTube or an upload. Automatic Edit and the style presets stay on the clip editor.</p>
+        <div class="card">
+          <div class="grid" id="editGrid"><small style="color:var(--muted)">No finished clips yet.</small></div>
+        </div>
+      </section>
+
+      <section class="view" id="view-ugc">
+        <h1>UGC Content</h1>
+        <div class="card">
+          <h2>Coming soon: UGC ad creatives</h2>
+          <p class="lead">This view will turn a short brief into a finished vertical ad. Nothing is generated here yet.</p>
+          <div class="flow">
+            <div><b>1 · Brief</b><span class="hint">Product, audience, offer, and tone.</span></div>
+            <div><b>2 · AI script</b><span class="hint">Hook, beats, and call to action.</span></div>
+            <div><b>3 · Scenes</b><span class="hint">Image scenes timed to the script.</span></div>
+            <div><b>4 · Voiceover</b><span class="hint">Spoken track for the ad.</span></div>
+            <div><b>5 · Auto edit</b><span class="hint">Music, captions, and pacing.</span></div>
+            <div><b>6 · Finished ad</b><span class="hint">Saved with the other final videos.</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-saved">
+        <h1>Saved Videos</h1>
+        <p class="lead">Every finished render lands here. Download, post, reopen in Edit Studio, or delete from this library.</p>
+        <div class="card">
+          <div class="toolbar">
+            <input type="search" id="savedSearch" placeholder="Search title, caption, or hashtags">
+            <select id="savedFilter">
+              <option value="">All sources</option>
+              <option value="youtube">YouTube URL</option>
+              <option value="raw_full">Full Reel Edit</option>
+              <option value="raw_highlights">Highlight Clips</option>
+              <option value="edit_studio">Edit Studio</option>
+              <option value="ugc">UGC Content</option>
+            </select>
+          </div>
+          <div class="grid" id="savedGrid"><small style="color:var(--muted)">Nothing saved yet.</small></div>
+        </div>
+      </section>
+    </div>
   </div>
+</div>
 
+<div id="sharedForm" class="hidden">
+  <div class="row">
+    <div><label for="niche">Niche / keywords (optional)</label><input type="text" id="niche" placeholder="finance, fitness…"></div>
+    <div id="numWrap"><label for="num">Number of clips</label><input type="number" id="num" value="3" min="1" max="8"></div>
+    <div id="minWrap"><label for="minl">Min length (s)</label><input type="number" id="minl" value="20" min="8" max="90"></div>
+    <div id="maxWrap"><label for="maxl">Max length (s)</label><input type="number" id="maxl" value="60" min="15" max="180"></div>
+    <div><label for="lang">Spoken language (optional)</label><input type="text" id="lang" placeholder="auto  ·  en, hi…" maxlength="8"></div>
+  </div>
+  <label for="style" style="margin-top:14px">Edit instructions / style prompt (optional)</label>
+  <textarea id="style" maxlength="1000" placeholder="e.g. snappy pacing, punchy curiosity hook, casual Hinglish caption, no zooms"></textarea>
+  <details style="margin-top:14px" open>
+    <summary>Editing controls</summary>
+    <div class="row">
+      <div><label for="reframe">Reframe to 9:16</label>
+        <select id="reframe"><option value="smart">Smart (faces)</option><option value="fill">Centre crop</option><option value="blur">Blurred background</option></select></div>
+      <div><label for="gap">Silence threshold (s)</label><input type="number" id="gap" value="0.45" min="0.15" max="2" step="0.05"></div>
+      <div><label for="mvol">Music volume</label><input type="range" id="mvol" min="0" max="100" value="28"><div class="hint" id="mvolLbl">28%</div></div>
+      <div><label for="capColor">Caption highlight</label><input type="color" id="capColor" value="#ffd600"></div>
+      <div><label for="capSize">Caption font size</label><input type="number" id="capSize" value="80" min="40" max="140"></div>
+      <div><label for="capPos">Caption height</label><input type="range" id="capPos" min="120" max="900" value="430"><div class="hint" id="capPosLbl">430 (higher = further up)</div></div>
+    </div>
+    <div style="margin-top:12px">
+      <label for="music">Background music</label>
+      <div class="musicbar">
+        <select id="music"><option value="">None</option></select>
+        <button type="button" class="ghost" id="previewMusic">Preview</button>
+        <button type="button" class="ghost" id="uploadMusicBtn">+ Upload music</button>
+      </div>
+      <input type="file" id="musicFile" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/*" class="hidden">
+      <audio id="musicPreview" preload="none"></audio>
+    </div>
+    <label class="check"><input type="checkbox" id="tighten" checked><span>Jump cuts / silence removal<small>Cuts silences longer than the threshold and filler words (um, uh).</small></span></label>
+    <label class="check"><input type="checkbox" id="zoom" checked><span>Punch-in zooms<small>Alternates close-ups and wide shots so the video never feels static.</small></span></label>
+    <label class="check"><input type="checkbox" id="captions" checked><span>Karaoke captions<small>Word-by-word captions with the active word highlighted.</small></span></label>
+    <label class="check"><input type="checkbox" id="hookOn" checked><span>Hook overlay<small>Shows the on-screen hook over the first 3 seconds.</small></span></label>
+    <label class="check"><input type="checkbox" id="pbar" checked><span>Progress bar<small>A thin bar that keeps people watching to the end.</small></span></label>
+  </details>
+  <label class="check"><input type="checkbox" id="rights"><span>I own this video or have permission to reuse it on Instagram.<small>Reposting other people's content can get your account struck. Use your own or licensed videos.</small></span></label>
+  <label class="check"><input type="checkbox" id="auto"><span>Auto-post the top-scoring clip to Instagram when ready<small>Otherwise review the clip, then post it from Saved Videos.</small></span></label>
+  <button class="big" id="go">Generate Reels</button>
+  <div class="err" id="formErr"></div>
+</div>
+
+<div id="jobBundle" class="hidden">
   <div class="card hidden" id="progressCard">
     <h2 id="jobTitle">Working…</h2>
     <div class="steps" id="steps"></div>
@@ -183,12 +273,11 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
     </div>
     <details style="margin-top:12px"><summary>Activity log</summary><pre id="log"></pre></details>
   </div>
-
   <div class="card hidden" id="clipsCard">
-    <h2>2 · Review, tweak and post</h2>
+    <h2>Review and tweak</h2>
+    <p class="hint">Finished renders are stored in Saved Videos. Download and posting happen there.</p>
     <div class="grid" id="grid"></div>
   </div>
-
   <div class="card">
     <h2>Recent jobs</h2>
     <div class="hist" id="hist"><small style="color:var(--muted)">Nothing yet.</small></div>
@@ -200,8 +289,9 @@ const $ = id => document.getElementById(id);
 const YT_STAGES = [["download","Download"],["transcribe","Transcribe"],["research","Trend research"],["select","Pick clips"],["render","Render"],["ready","Ready"]];
 const UP_STAGES = [["upload","Upload"],["transcribe","Transcribe"],["research","Trend research"],["select","Prepare"],["render","Render"],["ready","Ready"]];
 const ALLOWED = [".mp4",".mov",".mkv",".webm",".m4v"];
+const SOURCE_LABEL = {youtube:"YouTube URL", raw_full:"Full Reel Edit", raw_highlights:"Highlight Clips", edit_studio:"Edit Studio", ugc:"UGC Content"};
 let health = {}, currentJob = null, timer = null, lastSig = "";
-let sourceMode = "youtube", editMode = "full", pickedFile = null;
+let sourceMode = "youtube", editMode = "full", pickedFile = null, savedTimer = null;
 
 const stripAnsi = s => String(s ?? "").replace(/\u001b\[[0-9;]*[A-Za-z]/g, "").replace(/\[[0-9;]*m/g, "");
 const esc = s => stripAnsi(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -228,6 +318,43 @@ function musicOptions(selected) {
   return items.map(([v, label]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`).join("");
 }
 
+function parseRoute() {
+  const raw = (location.hash || "#/youtube").replace(/^#\/?/, "");
+  const parts = raw.split("/").filter(Boolean);
+  const view = ["youtube","upload","edit","ugc","saved"].includes(parts[0]) ? parts[0] : "youtube";
+  return {view, job: parts[1] || "", clip: parts[2] || ""};
+}
+
+function closeDrawer() {
+  $("side").classList.remove("open");
+  $("scrim").classList.remove("on");
+}
+
+function route() {
+  const r = parseRoute();
+  if (r.view === "edit" && r.job && r.clip) {
+    location.replace("/edit/" + r.job + "/" + r.clip);
+    return;
+  }
+  if (!location.hash) history.replaceState(null, "", "#/youtube");
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "view-" + r.view));
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.route === r.view));
+  sourceMode = r.view === "upload" ? "upload" : "youtube";
+  const form = $("sharedForm");
+  form.classList.remove("hidden");
+  if (r.view === "youtube") $("ytSlot").appendChild(form);
+  if (r.view === "upload") $("upSlot").appendChild(form);
+  const bundle = $("jobBundle");
+  bundle.classList.toggle("hidden", r.view !== "youtube" && r.view !== "upload");
+  if (r.view === "youtube") $("ytJob").appendChild(bundle);
+  if (r.view === "upload") $("upJob").appendChild(bundle);
+  $("go").textContent = r.view === "upload" ? "Edit uploaded video" : "Generate Reels";
+  syncModeUi();
+  closeDrawer();
+  if (r.view === "edit") loadEditables().catch(() => {});
+  if (r.view === "saved") loadSaved().catch(() => {});
+}
+
 async function loadHealth() {
   health = await api("/api/health");
   if (health.password_protected) $("logout").style.display = "";
@@ -250,21 +377,16 @@ async function loadHist() {
   const list = await api("/api/jobs");
   if (!list.length) return;
   $("hist").innerHTML = list.map(j =>
-    `<button data-job="${j.id}"><span>${esc(j.title || j.filename || j.url)}</span><small>${esc(j.status)} · ${j.clips} clips</small></button>`).join("");
+    `<button data-job="${j.id}" data-source="${esc(j.source || "youtube")}"><span>${esc(j.title || j.filename || j.url)}</span><small>${esc(j.status)} · ${j.clips} clips</small></button>`).join("");
 }
 $("hist").addEventListener("click", e => {
   const b = e.target.closest("[data-job]");
-  if (b) open(b.dataset.job);
+  if (!b) return;
+  const dest = b.dataset.source === "upload" ? "#/upload" : "#/youtube";
+  if (location.hash !== dest) location.hash = dest;
+  open(b.dataset.job);
 });
 
-function setSource(mode) {
-  sourceMode = mode;
-  $("tabYt").classList.toggle("on", mode === "youtube");
-  $("tabUp").classList.toggle("on", mode === "upload");
-  $("ytPane").classList.toggle("hidden", mode !== "youtube");
-  $("upPane").classList.toggle("hidden", mode !== "upload");
-  syncModeUi();
-}
 function setEditMode(mode) {
   editMode = mode;
   $("modeFull").classList.toggle("on", mode === "full");
@@ -318,12 +440,13 @@ $("musicFile").onchange = async () => {
   } catch (e) { $("formErr").textContent = e.message; }
 };
 
-$("tabYt").onclick = () => setSource("youtube");
-$("tabUp").onclick = () => setSource("upload");
 $("modeFull").onclick = () => setEditMode("full");
 $("modeHi").onclick = () => setEditMode("highlights");
 $("mvol").oninput = () => { $("mvolLbl").textContent = $("mvol").value + "%"; };
 $("capPos").oninput = () => { $("capPosLbl").textContent = $("capPos").value + " (higher = further up)"; };
+$("menuBtn").onclick = () => { $("side").classList.add("open"); $("scrim").classList.add("on"); };
+$("scrim").onclick = closeDrawer;
+window.addEventListener("hashchange", route);
 
 function setFile(file) {
   $("formErr").textContent = "";
@@ -458,51 +581,44 @@ function renderJob(job) {
 
 function renderClips(job) {
   $("grid").innerHTML = job.clips.map(c => {
-    const p = c.publish || {};
     const eo = Object.assign({tighten:true, zoom:true, progress_bar:true, captions:true, hook_overlay:true, reframe:"smart",
       silence_gap:0.45, caption_color:"#FFD600", caption_size:80, caption_margin_v:430, music:"", music_volume:0.28}, job.options || {}, c.edit_options || {});
     const ready = c.status === "ready";
-    let pub = "";
-    if (p.status === "published") pub = `<div class="pub ok">✅ Posted${p.permalink ? ` · <a href="${esc(p.permalink)}" target="_blank" rel="noopener">view on Instagram</a>` : ""}</div>`;
-    else if (p.status === "publishing") pub = `<div class="pub">⏳ Posting to Instagram…</div>`;
-    else if (p.status === "error") pub = `<div class="pub bad">Post failed: ${esc(p.error)}</div>`;
-    if (c.status === "error") pub += `<div class="pub bad">Render failed: ${esc(c.error)}</div>`;
+    let note = "";
+    if (c.status === "error") note = `<div class="pub bad">Render failed: ${esc(c.error)}</div>`;
     const media = ready
       ? `<video controls playsinline preload="metadata" poster="/media/${job.id}/${c.id}.jpg" src="/media/${job.id}/${c.id}.mp4"></video>`
       : `<span>${c.status === "error" ? "Render failed" : "Rendering…"}</span>`;
-    const locked = p.status === "published" || p.status === "publishing";
-    const dis = locked ? "disabled" : "";
     return `<div class="clip" data-clip="${c.id}">
       <div class="vid"><span class="score">🔥 ${c.score}</span>${media}</div>
       <div class="cbody">
         <div class="why"><b>${Math.round(c.duration)}s</b>${c.edit && c.edit.cut_seconds > 0.5 ? ` (${c.edit.cut_seconds.toFixed(1)}s of pauses cut)` : ""} · ${esc(c.reason)}${c.trend_angle ? `<br><b>Trend angle:</b> ${esc(c.trend_angle)}` : ""}</div>
         <div><label>On-screen hook (first 3 seconds)</label>
-          <input type="text" data-f="hook" value="${esc(c.hook)}" maxlength="120" ${dis}></div>
-        <div><label>Caption</label><textarea data-f="caption" ${dis}>${esc(c.caption)}</textarea></div>
-        <div><label>Hashtags</label><input type="text" data-f="hashtags" value="${esc((c.hashtags || []).join(" "))}" ${dis}></div>
+          <input type="text" data-f="hook" value="${esc(c.hook)}" maxlength="120"></div>
+        <div><label>Caption</label><textarea data-f="caption">${esc(c.caption)}</textarea></div>
+        <div><label>Hashtags</label><input type="text" data-f="hashtags" value="${esc((c.hashtags || []).join(" "))}"></div>
         <details>
           <summary>Editing controls</summary>
           <div class="row">
-            <div><label>Reframe</label><select data-f="reframe" ${dis}><option value="smart"${eo.reframe==="smart"?" selected":""}>Smart</option><option value="fill"${eo.reframe==="fill"?" selected":""}>Centre crop</option><option value="blur"${eo.reframe==="blur"?" selected":""}>Blur</option></select></div>
-            <div><label>Silence (s)</label><input type="number" data-f="silence_gap" value="${esc(eo.silence_gap)}" min="0.15" max="2" step="0.05" ${dis}></div>
-            <div><label>Music</label><div class="musicbar"><select data-f="music" ${dis}>${musicOptions(eo.music)}</select>
-              <button type="button" class="ghost" data-act="preview-music" ${dis}>Preview</button></div></div>
-            <div><label>Music volume</label><input type="number" data-f="music_volume" value="${esc(eo.music_volume)}" min="0" max="1" step="0.05" ${dis}></div>
-            <div><label>Caption colour</label><input type="color" data-f="caption_color" value="${esc(eo.caption_color || "#FFD600")}" ${dis}></div>
-            <div><label>Caption size</label><input type="number" data-f="caption_size" value="${esc(eo.caption_size)}" min="40" max="140" ${dis}></div>
-            <div><label>Caption height</label><input type="number" data-f="caption_margin_v" value="${esc(eo.caption_margin_v)}" min="120" max="900" ${dis}></div>
+            <div><label>Reframe</label><select data-f="reframe"><option value="smart"${eo.reframe==="smart"?" selected":""}>Smart</option><option value="fill"${eo.reframe==="fill"?" selected":""}>Centre crop</option><option value="blur"${eo.reframe==="blur"?" selected":""}>Blur</option></select></div>
+            <div><label>Silence (s)</label><input type="number" data-f="silence_gap" value="${esc(eo.silence_gap)}" min="0.15" max="2" step="0.05"></div>
+            <div><label>Music</label><div class="musicbar"><select data-f="music">${musicOptions(eo.music)}</select>
+              <button type="button" class="ghost" data-act="preview-music">Preview</button></div></div>
+            <div><label>Music volume</label><input type="number" data-f="music_volume" value="${esc(eo.music_volume)}" min="0" max="1" step="0.05"></div>
+            <div><label>Caption colour</label><input type="color" data-f="caption_color" value="${esc(eo.caption_color || "#FFD600")}"></div>
+            <div><label>Caption size</label><input type="number" data-f="caption_size" value="${esc(eo.caption_size)}" min="40" max="140"></div>
+            <div><label>Caption height</label><input type="number" data-f="caption_margin_v" value="${esc(eo.caption_margin_v)}" min="120" max="900"></div>
           </div>
-          <label class="check"><input type="checkbox" data-f="tighten" ${eo.tighten?"checked":""} ${dis}> Jump cuts</label>
-          <label class="check"><input type="checkbox" data-f="zoom" ${eo.zoom?"checked":""} ${dis}> Punch-in zooms</label>
-          <label class="check"><input type="checkbox" data-f="captions" ${eo.captions?"checked":""} ${dis}> Karaoke captions</label>
-          <label class="check"><input type="checkbox" data-f="hook_overlay" ${eo.hook_overlay?"checked":""} ${dis}> Hook overlay</label>
-          <label class="check"><input type="checkbox" data-f="progress_bar" ${eo.progress_bar?"checked":""} ${dis}> Progress bar</label>
+          <label class="check"><input type="checkbox" data-f="tighten" ${eo.tighten?"checked":""}> Jump cuts</label>
+          <label class="check"><input type="checkbox" data-f="zoom" ${eo.zoom?"checked":""}> Punch-in zooms</label>
+          <label class="check"><input type="checkbox" data-f="captions" ${eo.captions?"checked":""}> Karaoke captions</label>
+          <label class="check"><input type="checkbox" data-f="hook_overlay" ${eo.hook_overlay?"checked":""}> Hook overlay</label>
+          <label class="check"><input type="checkbox" data-f="progress_bar" ${eo.progress_bar?"checked":""}> Progress bar</label>
         </details>
-        <button class="ghost" data-act="rerender" ${locked || c.status === "rendering" ? "disabled" : ""}>Re-render</button>
-        ${ready ? `<a href="/edit/${job.id}/${c.id}" style="font-size:13px">Edit this clip</a>` : ""}
-        ${pub}
-        <button data-act="post" ${(!ready || locked || !health.instagram) ? "disabled" : ""}>${health.instagram ? "Post to Instagram" : "Connect Instagram to post"}</button>
-        ${ready ? `<a href="/media/${job.id}/${c.id}.mp4" download="reel-${c.id}.mp4" style="font-size:13px">Download MP4</a>` : ""}
+        <button class="ghost" data-act="rerender" ${c.status === "rendering" ? "disabled" : ""}>Re-render</button>
+        ${ready ? `<a href="#/edit/${job.id}/${c.id}" style="font-size:13px">Edit this clip</a>` : ""}
+        ${ready ? `<a href="#/saved" style="font-size:13px">Saved ✓ — view in Saved Videos</a>` : ""}
+        ${note}
       </div></div>`;
   }).join("");
 }
@@ -547,10 +663,7 @@ $("grid").addEventListener("click", async e => {
   const card = btn.closest("[data-clip]"); const id = card.dataset.clip;
   btn.disabled = true;
   try {
-    if (btn.dataset.act === "post") {
-      await save(card);
-      await api(`/api/jobs/${currentJob}/clips/${id}/publish`, {method: "POST"});
-    } else if (btn.dataset.act === "rerender") {
+    if (btn.dataset.act === "rerender") {
       await api(`/api/jobs/${currentJob}/clips/${id}/rerender`, {method: "POST", body: JSON.stringify(clipPayload(card))});
     } else if (btn.dataset.act === "preview-music") {
       previewTrack(card.querySelector('[data-f=music]').value);
@@ -561,7 +674,94 @@ $("grid").addEventListener("click", async e => {
   } catch (err) { alert(err.message); btn.disabled = false; }
 });
 
-syncModeUi();
+async function loadEditables() {
+  const data = await api("/api/editables");
+  const clips = data.clips || [];
+  if (!clips.length) {
+    $("editGrid").innerHTML = '<small style="color:var(--muted)">No finished clips yet. Generate a Reel first.</small>';
+    return;
+  }
+  $("editGrid").innerHTML = clips.map(c => `<div class="clip">
+    <div class="vid"><span class="badge">${esc(SOURCE_LABEL[c.source_type] || c.source_type)}</span>
+      <video controls playsinline preload="metadata" poster="${esc(c.thumb_url)}" src="${esc(c.video_url)}"></video></div>
+    <div class="cbody">
+      <div class="why"><b>${esc(c.title)}</b><br>${Math.round(c.duration || 0)}s</div>
+      <a href="#/edit/${c.job_id}/${c.clip_id}">Open in Edit Studio</a>
+    </div></div>`).join("");
+}
+
+function postState(video) {
+  const posts = (video.posts || []).filter(p => p.platform === "instagram");
+  return posts.length ? posts[posts.length - 1] : {};
+}
+
+async function loadSaved() {
+  const q = $("savedSearch").value.trim();
+  const source = $("savedFilter").value;
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (source) params.set("source", source);
+  const data = await api("/api/saved" + (params.toString() ? "?" + params.toString() : ""));
+  const videos = data.videos || [];
+  if (!videos.length) {
+    $("savedGrid").innerHTML = '<small style="color:var(--muted)">No saved videos match this filter.</small>';
+    return;
+  }
+  $("savedGrid").innerHTML = videos.map(v => {
+    const post = postState(v);
+    const when = v.created ? new Date(v.created * 1000).toLocaleString() : "";
+    let status = "";
+    if (post.status === "published") status = `<div class="pub ok">Posted to Instagram${post.permalink ? ` · <a href="${esc(post.permalink)}" target="_blank" rel="noopener">view</a>` : ""}</div>`;
+    else if (post.status === "publishing") status = `<div class="pub">Posting to Instagram…</div>`;
+    else if (post.status === "error") status = `<div class="pub bad">Post failed: ${esc(post.error)}</div>`;
+    const locked = post.status === "published" || post.status === "publishing";
+    return `<div class="clip" data-saved="${v.id}">
+      <div class="vid"><span class="badge">${esc(SOURCE_LABEL[v.source_type] || v.source_type)}</span>
+        <video controls playsinline preload="metadata" poster="${esc(v.thumb_url || "")}" src="${esc(v.video_url)}"></video></div>
+      <div class="cbody">
+        <div class="why"><b>${esc(v.title)}</b><br>${Math.round(v.duration || 0)}s · ${esc(when)}</div>
+        <div><label>Caption</label><textarea data-f="caption" ${locked ? "disabled" : ""}>${esc(v.caption || "")}</textarea></div>
+        <div><label>Hashtags</label><input type="text" data-f="hashtags" value="${esc((v.hashtags || []).join(" "))}" ${locked ? "disabled" : ""}></div>
+        ${status}
+        <div class="actions">
+          <a href="${esc(v.video_url)}" download="reel-${v.id}.mp4">Download MP4</a>
+          <button data-act="post" ${(!health.instagram || locked) ? "disabled" : ""}>${health.instagram ? "Post to Instagram" : "Connect Instagram to post"}</button>
+          ${v.job_id && v.clip_id ? `<a href="#/edit/${v.job_id}/${v.clip_id}">Open in Edit Studio</a>` : ""}
+          <button class="ghost" data-act="delete">Delete</button>
+        </div>
+        <button class="ghost" disabled>More platforms (YouTube Shorts, TikTok, Facebook, LinkedIn) — coming soon</button>
+      </div></div>`;
+  }).join("");
+  const busy = videos.some(v => postState(v).status === "publishing");
+  clearTimeout(savedTimer);
+  if (busy) savedTimer = setTimeout(() => loadSaved().catch(() => {}), 2000);
+}
+
+$("savedSearch").addEventListener("input", () => { clearTimeout(savedTimer); savedTimer = setTimeout(() => loadSaved().catch(() => {}), 250); });
+$("savedFilter").onchange = () => loadSaved().catch(() => {});
+$("savedGrid").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-act]"); if (!btn) return;
+  const card = btn.closest("[data-saved]"); const id = card.dataset.saved;
+  try {
+    if (btn.dataset.act === "delete") {
+      if (!confirm("Delete this saved video? The file will be removed from the library.")) return;
+      await api("/api/saved/" + id, {method: "DELETE"});
+      await loadSaved();
+      return;
+    }
+    if (btn.dataset.act === "post") {
+      btn.disabled = true;
+      await api("/api/saved/" + id, {method: "PATCH", body: JSON.stringify({
+        caption: card.querySelector('[data-f=caption]').value,
+        hashtags: card.querySelector('[data-f=hashtags]').value.split(/\s+/).filter(Boolean)
+      })});
+      await api("/api/saved/" + id + "/publish", {method: "POST"});
+      await loadSaved();
+    }
+  } catch (err) { alert(err.message); btn.disabled = false; }
+});
+
+route();
 loadHealth().catch(() => {});
 loadHist().catch(() => {});
 </script>

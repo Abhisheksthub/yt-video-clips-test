@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clipper, downloader, instagram, jobs, pipeline, render, studio, style, trends, upload  # noqa: E402
+from app import clipper, downloader, instagram, jobs, library, pipeline, render, studio, style, trends, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -358,6 +358,13 @@ with TestClient(app) as client:
     home = client.get("/")
     check(home.status_code == 200 and "Upload Raw Video" in home.text and "Full Reel Edit" in home.text,
           "GET / serves the UI with upload + edit modes")
+    check("#/youtube" in home.text and "#/upload" in home.text and "#/edit" in home.text
+          and "#/ugc" in home.text and "#/saved" in home.text and "hashchange" in home.text,
+          "UI exposes hash routes for the sidebar views")
+    check("Coming soon: UGC ad creatives" in home.text and "Saved Videos" in home.text,
+          "UI includes UGC placeholder and Saved Videos")
+    check("Saved ✓ — view in Saved Videos" in home.text,
+          "generation review points finished clips at Saved Videos")
     check(h.get("max_upload_mb") and ".mp4" in h.get("upload_extensions", []), "health reports upload limits")
     check("Preview" in home.text and "+ Upload music" in home.text, "UI includes music preview and upload controls")
 
@@ -398,6 +405,20 @@ with TestClient(app) as client:
     ready = [x for x in job["clips"] if x["status"] == "ready"]
     check(len(ready) == len(job["clips"]) >= 1, f"{len(ready)} clip(s) rendered")
     cid = ready[0]["id"]
+    listed_saved = client.get("/api/saved").json()["videos"]
+    auto = next((v for v in listed_saved if v["job_id"] == job_id and v["clip_id"] == cid), None)
+    check(auto and auto["source_type"] == "youtube" and auto["video_url"].endswith(".mp4"),
+          "successful render auto-saves into the library")
+    check(client.get(auto["video_url"]).status_code == 200, "saved video media is served")
+    check(any(v["id"] == auto["id"] for v in client.get("/api/saved?source=youtube").json()["videos"]),
+          "saved videos can be filtered by source")
+    check(any(v["id"] == auto["id"] for v in client.get("/api/saved?q=" + auto["title"][:8]).json()["videos"]),
+          "saved videos can be searched")
+    check(client.get("/api/editables").json()["clips"], "Edit Studio lists finished clips")
+    plats = client.get("/api/publishers").json()["platforms"]
+    check(any(p["id"] == "instagram" and p["enabled"] for p in plats)
+          and any(p["id"] == "tiktok" and not p["enabled"] for p in plats),
+          "publisher registry lists Instagram and coming-soon platforms")
     r = client.get(f"/media/{job_id}/{cid}.mp4")
     check(r.status_code == 200 and r.headers["content-type"] == "video/mp4", "clip served at /media")
     check(client.get(f"/media/{job_id}/source.mp4").status_code == 404, "source video is NOT publicly served")
@@ -446,6 +467,8 @@ with TestClient(app) as client:
             break
         time.sleep(1)
     check(cl["status"] == "ready", f"studio re-render finished ({cl.get('error', '')})")
+    studio_saved = next((v for v in client.get("/api/saved").json()["videos"] if v["job_id"] == job_id and v["clip_id"] == cid), None)
+    check(studio_saved and studio_saved["source_type"] == "edit_studio", "studio re-render updates the saved video")
     check(client.get(f"/media/{job_id}/{cid}.mp4").status_code == 200, "edited studio output is downloadable")
     check(client.get(f"/api/jobs/{job_id}/clips/{cid}/previous.mp4").status_code == 200, "previous render kept for comparison")
     check(client.get("/api/sfx").json()["sfx"] and client.get("/api/sfx/whoosh").status_code == 200, "SFX preview endpoints")
@@ -524,6 +547,34 @@ with TestClient(app) as client:
     check(r.status_code == 200 and len(r.content) > 1000, "highlight clip from raw upload is downloadable")
     listed = client.get("/api/jobs").json()
     check(any(j["id"] == full_id and j.get("source") == "upload" for j in listed), "recent jobs include the upload")
+    saved_all = client.get("/api/saved").json()["videos"]
+    check(any(v["job_id"] == full_id and v["source_type"] == "raw_full" for v in saved_all),
+          "full reel render is saved as raw_full")
+    check(any(v["job_id"] == hi_id and v["source_type"] == "raw_highlights" for v in saved_all),
+          "highlight render is saved as raw_highlights")
+    check(any(v["job_id"] == job_id and v["clip_id"] == cid for v in saved_all),
+          "the edited YouTube clip remains in Saved Videos")
+
+    # import an older finished clip that is not yet in the library
+    orphan_job, orphan_clip = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+    orphan_dir = Path(settings.jobs_dir) / orphan_job / "clips"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    shutil_src = Path(settings.jobs_dir) / job_id / "clips" / f"{cid}.mp4"
+    (orphan_dir / f"{orphan_clip}.mp4").write_bytes(shutil_src.read_bytes())
+    jpg = shutil_src.with_suffix(".jpg")
+    if jpg.exists():
+        (orphan_dir / f"{orphan_clip}.jpg").write_bytes(jpg.read_bytes())
+    (Path(settings.jobs_dir) / orphan_job / "job.json").write_text(json.dumps({
+        "id": orphan_job, "url": "https://youtu.be/orphan", "source": "youtube", "filename": "",
+        "options": {"edit_mode": "highlights"}, "status": "review", "meta": {"title": "Imported orphan"},
+        "clips": [{"id": orphan_clip, "status": "ready", "hook": "Imported orphan", "caption": "old caption",
+                   "hashtags": ["#old"], "duration": 12, "studio": False}],
+        "created": time.time(),
+    }), encoding="utf-8")
+    imported = library.import_existing()
+    check(imported >= 1, "startup import copies finished clips that were not in the library")
+    check(any(v["job_id"] == orphan_job and v["title"] == "Imported orphan" for v in client.get("/api/saved").json()["videos"]),
+          "imported clip appears in Saved Videos")
 
     # ---- Instagram flow against a mocked Graph API ----
     settings.ig_user_id, settings.ig_access_token = "1789", "SECRET_TOKEN"
@@ -557,6 +608,27 @@ with TestClient(app) as client:
     check(cl["publish"].get("status") == "published" and cl["publish"]["permalink"].endswith("/reel/XYZ/"),
           f"resumable-upload publish flow ok ({cl['publish']})")
     check(client.post(f"/api/jobs/{job_id}/clips/{cid}/publish").status_code == 409, "double-publish blocked")
+
+    full_saved = next(v for v in client.get("/api/saved").json()["videos"] if v["job_id"] == full_id)
+    check(client.patch(f"/api/saved/{full_saved['id']}", json={"caption": "Saved caption", "hashtags": ["reel"]}).status_code == 200,
+          "saved video caption can be edited")
+    check(client.post(f"/api/saved/{full_saved['id']}/publish").status_code == 200, "Instagram publish from Saved Videos accepted")
+    posted = {}
+    for _ in range(30):
+        posted = client.get(f"/api/saved/{full_saved['id']}").json()
+        last = (posted.get("posts") or [{}])[-1]
+        if last.get("status") in ("published", "error"):
+            break
+        time.sleep(0.5)
+    last = (posted.get("posts") or [{}])[-1]
+    check(last.get("status") == "published" and str(last.get("permalink", "")).endswith("/reel/XYZ/"),
+          f"saved-video Instagram publish flow ok ({last})")
+    check(client.post(f"/api/saved/{full_saved['id']}/publish?platform=tiktok").status_code == 400,
+          "coming-soon platforms cannot be posted yet")
+    orphan = next(v for v in client.get("/api/saved").json()["videos"] if v["job_id"] == orphan_job)
+    check(client.delete(f"/api/saved/{orphan['id']}").status_code == 200, "saved video delete accepted")
+    check(client.get(f"/api/saved/{orphan['id']}").status_code == 404, "deleted saved video is gone")
+    check(client.get(orphan["video_url"]).status_code == 404, "deleted saved video file is gone")
 
     # public-URL mode
     settings.public_base_url = "https://example.trycloudflare.com"

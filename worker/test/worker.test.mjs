@@ -113,7 +113,9 @@ const cookie = setCookie.split(";")[0];
 const auth = { Cookie: cookie };
 
 r = await req("/", { headers: auth });
-check(r.status === 200 && (await r.text()).includes("ReelForge"), "signed-in user gets the website");
+const homeHtml = await r.text();
+check(r.status === 200 && homeHtml.includes("ReelForge") && homeHtml.includes("Saved Videos") && homeHtml.includes("#/ugc"),
+  "signed-in user gets the sidebar website");
 r = await req("/edit/aaaaaaaaaaaa/bbbbbbbbbbbb", { headers: auth });
 check(r.status === 200 && (await r.text()).includes("Edit Studio"), "Edit Studio route is served through the gateway");
 r = await req("/api/health", { headers: auth });
