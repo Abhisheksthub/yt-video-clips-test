@@ -7,7 +7,7 @@ animated captions, and posts them to Instagram. Everything runs on your own mach
 ```
 YouTube URL ─► yt-dlp ─┐
 Raw video upload ──────┴─► Whisper (local or Groq) ─► trend research ─► Gemini/Groq picks clips
-          ─► FFmpeg (trim · 9:16 reframe · karaoke captions · hook overlay) ─► review in browser ─► Instagram Graph API
+          ─► FFmpeg (trim · 9:16 reframe · karaoke captions · hook overlay) ─► review ─► Edit Studio ─► Instagram Graph API
 ```
 
 > **Use your own videos, a client's, or licensed content.** Downloading from YouTube can break YouTube's terms, and
@@ -101,6 +101,12 @@ plan request-body limit applies (100 MB on Free/Pro); see [docs/DEPLOY.md](docs/
 
 An optional **Edit instructions / style prompt** is fed into the AI hook, caption and clip-selection prompts. Clear
 requests such as “no zooms”, “snappy pacing” or “blurred background” also flip the matching editing controls.
+
+## Edit Studio
+
+Each finished clip has **Edit this clip**. That opens Edit Studio: Automatic Edit, style presets (Viral/Hormozi, Podcast,
+Storytelling/Suspense, Cinematic, Minimal), and controls for zooms, B-roll, transitions, mood music, sound effects,
+caption styles, hook text, colour, pacing, and a CTA/logo. See [docs/EDITING_STYLES.md](docs/EDITING_STYLES.md).
 
 ## Editing (what makes it more than a cut)
 

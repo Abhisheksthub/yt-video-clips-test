@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import re
 import secrets
 import shutil
@@ -12,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import downloader, instagram, jobs, pipeline, render, style, trends, upload
+from . import downloader, instagram, jobs, pipeline, render, studio, style, trends, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -154,6 +155,12 @@ def index():
     return FileResponse(BASE_DIR / "static" / "index.html")
 
 
+@app.get("/edit/{job_id}/{clip_id}")
+def edit_page(job_id: str, clip_id: str):
+    _clip_or_404(job_id, clip_id)
+    return FileResponse(BASE_DIR / "static" / "edit.html")
+
+
 @app.get("/api/health")
 def health():
     try:
@@ -175,6 +182,9 @@ def health():
         "max_upload_mb": settings.max_upload_mb,
         "gateway_upload_mb": settings.gateway_upload_mb,
         "upload_extensions": sorted(upload.ALLOWED_EXTS),
+        "sfx": studio.list_sfx(),
+        "pexels": bool(settings.pexels_api_key),
+        "edit_presets": {k: v["label"] for k, v in studio.PRESETS.items()},
     }
 
 
@@ -480,6 +490,124 @@ def publish(job_id: str, clip_id: str):
     pipeline.start_publish(job_id, clip_id)
     _pub_pool.submit(pipeline.publish_clip, job_id, clip_id)
     return {"ok": True}
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/plan")
+def get_plan(job_id: str, clip_id: str):
+    job, clip = _clip_or_404(job_id, clip_id)
+    plan = studio.load_plan(jobs.job_dir(job_id), clip_id, clip.get("hook") or "")
+    prev = jobs.job_dir(job_id) / "clips" / f"{clip_id}.prev.mp4"
+    return {"plan": plan, "presets": {k: v["label"] for k, v in studio.PRESETS.items()},
+            "clip": clip, "job_id": job_id, "has_previous": prev.exists(),
+            "music_tracks": render.list_music(), "sfx": studio.list_sfx()}
+
+
+@app.put("/api/jobs/{job_id}/clips/{clip_id}/plan")
+async def put_plan(job_id: str, clip_id: str, request: Request):
+    _clip_or_404(job_id, clip_id)
+    body = await request.json()
+    plan = body.get("plan") if isinstance(body, dict) and "plan" in body else body
+    if not isinstance(plan, dict):
+        raise HTTPException(400, "Plan must be a JSON object")
+    saved = studio.save_plan(jobs.job_dir(job_id), clip_id, plan)
+    jobs.update_clip(job_id, clip_id, studio=True)
+    return {"plan": saved}
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/auto-edit")
+def auto_edit(job_id: str, clip_id: str, preset: str = "viral"):
+    job, clip = _clip_or_404(job_id, clip_id)
+    wd = jobs.job_dir(job_id)
+    transcript = json.loads((wd / "transcript.json").read_text(encoding="utf-8"))
+    plan = studio.auto_plan(transcript["segments"], clip["start"], clip["end"], clip.get("hook") or "",
+                            preset, lambda m: jobs.log(job_id, m))
+    saved = studio.save_plan(wd, clip_id, plan)
+    jobs.update_clip(job_id, clip_id, studio=True)
+    return {"plan": saved}
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/studio-render")
+def studio_render(job_id: str, clip_id: str):
+    _, clip = _clip_or_404(job_id, clip_id)
+    if clip["status"] == "rendering":
+        raise HTTPException(409, "Already rendering")
+    if (clip.get("publish") or {}).get("status") in ("publishing", "published"):
+        raise HTTPException(409, "This clip was already sent to Instagram")
+    jobs.update_clip(job_id, clip_id, status="rendering")
+    _job_pool.submit(pipeline.render_one, job_id, clip_id, None, True)
+    return {"ok": True}
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/previous.mp4")
+def previous_video(job_id: str, clip_id: str):
+    _clip_or_404(job_id, clip_id)
+    path = jobs.job_dir(job_id) / "clips" / f"{clip_id}.prev.mp4"
+    if not path.exists():
+        raise HTTPException(404, "No previous render")
+    return FileResponse(path, media_type="video/mp4")
+
+
+async def _save_clip_asset(job_id: str, clip_id: str, file: UploadFile, allowed: set[str], prefix: str) -> str:
+    name = Path(file.filename or "asset").name
+    ext = Path(name).suffix.lower()
+    if ext not in allowed:
+        raise HTTPException(400, "Unsupported file type")
+    folder = jobs.job_dir(job_id) / prefix
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"{clip_id}{ext}"
+    written = 0
+    with dest.open("wb") as out:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > 40 * 1024 * 1024:
+                dest.unlink(missing_ok=True)
+                raise HTTPException(413, "File is too large")
+            out.write(chunk)
+    await file.close()
+    if written == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, "Empty file")
+    return str(dest)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/broll")
+async def upload_broll(job_id: str, clip_id: str, file: UploadFile = File(...), at: float = Form(0),
+                       duration: float = Form(1.5), mode: str = Form("full"), keyword: str = Form("")):
+    _clip_or_404(job_id, clip_id)
+    path = await _save_clip_asset(job_id, clip_id, file, studio.BROLL_EXTS, "broll")
+    plan = studio.load_plan(jobs.job_dir(job_id), clip_id)
+    items = list(plan.get("broll") or [])
+    items.append({"at": at, "duration": duration, "mode": mode if mode in ("full", "pip") else "full",
+                  "keyword": keyword, "file": path, "source": "upload"})
+    plan["broll"] = items
+    studio.save_plan(jobs.job_dir(job_id), clip_id, plan)
+    return {"plan": plan, "file": path}
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/logo")
+async def upload_logo(job_id: str, clip_id: str, file: UploadFile = File(...)):
+    _clip_or_404(job_id, clip_id)
+    path = await _save_clip_asset(job_id, clip_id, file, studio.LOGO_EXTS, "brand")
+    plan = studio.load_plan(jobs.job_dir(job_id), clip_id)
+    plan["logo"] = path
+    studio.save_plan(jobs.job_dir(job_id), clip_id, plan)
+    return {"plan": plan, "file": path}
+
+
+@app.get("/api/sfx")
+def list_sfx():
+    return {"sfx": studio.list_sfx()}
+
+
+@app.get("/api/sfx/{name}")
+def preview_sfx(name: str):
+    path = studio.sfx_path(name)
+    if not path:
+        raise HTTPException(404)
+    return FileResponse(path, media_type="audio/wav")
 
 
 @app.get("/media/{job_id}/{clip_id}.{ext}")

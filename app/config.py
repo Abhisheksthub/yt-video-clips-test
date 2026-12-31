@@ -67,6 +67,9 @@ class Settings:
         # Browser name for yt-dlp --cookies-from-browser, e.g. chrome, safari, firefox, brave.
         self.ytdlp_cookies_from_browser = _env("YTDLP_COOKIES_FROM_BROWSER")
         self.ytdlp_proxy = _env("YTDLP_PROXY")
+        # Optional stock B-roll. Without a key, Edit Studio skips Pexels and uses uploads only.
+        self.pexels_api_key = _env("PEXELS_API_KEY")
+        self.sfx_dir = BASE_DIR / "assets" / "sfx"
 
     @property
     def max_upload_bytes(self) -> int:

@@ -237,6 +237,9 @@ export default {
     }
 
     if (isApi) return proxy(request, env, url);
+    if (path.startsWith("/edit/")) {
+      return env.ASSETS.fetch(new Request(new URL("/edit.html", request.url), request));
+    }
     return env.ASSETS.fetch(request);
   },
 };

@@ -499,6 +499,7 @@ function renderClips(job) {
           <label class="check"><input type="checkbox" data-f="progress_bar" ${eo.progress_bar?"checked":""} ${dis}> Progress bar</label>
         </details>
         <button class="ghost" data-act="rerender" ${locked || c.status === "rendering" ? "disabled" : ""}>Re-render</button>
+        ${ready ? `<a href="/edit/${job.id}/${c.id}" style="font-size:13px">Edit this clip</a>` : ""}
         ${pub}
         <button data-act="post" ${(!ready || locked || !health.instagram) ? "disabled" : ""}>${health.instagram ? "Post to Instagram" : "Connect Instagram to post"}</button>
         ${ready ? `<a href="/media/${job.id}/${c.id}.mp4" download="reel-${c.id}.mp4" style="font-size:13px">Download MP4</a>` : ""}
