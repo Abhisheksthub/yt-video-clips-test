@@ -24,11 +24,18 @@ def _client() -> httpx.Client:
 
 
 def _base() -> str:
-    return f"https://{settings.ig_api_host}/{settings.graph_version}"
+    from . import ig_oauth
+    host = "graph.instagram.com" if ig_oauth.connected() else settings.ig_api_host
+    return f"https://{host}/{settings.graph_version}"
+
+
+def _creds() -> tuple[str, str]:
+    from . import ig_oauth
+    return ig_oauth.credentials()
 
 
 def _redact(text: str) -> str:
-    token = settings.ig_access_token
+    token = _creds()[1] or settings.ig_access_token
     return text.replace(token, "***") if token else text
 
 
@@ -54,11 +61,12 @@ def build_caption(caption: str, hashtags: list[str]) -> str:
 
 def check_connection() -> dict:
     if not settings.instagram_configured:
-        raise IGError("Set IG_USER_ID and IG_ACCESS_TOKEN in .env first.")
+        raise IGError("Connect Instagram, or add IG_USER_ID and IG_ACCESS_TOKEN in .env.")
     with _client() as c:
         try:
-            r = c.get(f"{_base()}/{settings.ig_user_id}",
-                      params={"fields": "username", "access_token": settings.ig_access_token})
+            user_id, token = _creds()
+            r = c.get(f"{_base()}/{user_id}",
+                      params={"fields": "username", "access_token": token})
             data = _check(r)
         except httpx.HTTPError as exc:
             raise IGError(_redact(str(exc)))
@@ -70,8 +78,7 @@ def publish_reel(video_path: Path, caption: str, public_url: str | None = None,
                  poll_seconds: int = 600, log: Callable[[str], None] = print) -> dict:
     if not settings.instagram_configured:
         raise IGError("Instagram is not configured (IG_USER_ID / IG_ACCESS_TOKEN).")
-    token = settings.ig_access_token
-    ig = settings.ig_user_id
+    ig, token = _creds()
     try:
         with _client() as c:
             payload = {

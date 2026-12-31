@@ -48,6 +48,16 @@ Quality is noticeably lower, with no AI-written hooks or trend matching.
 
 No plugins are needed. There is nothing to install in your browser.
 
+## Delete videos and jobs
+
+Saved Videos, recent jobs, clip review, Edit Studio, and UGC projects can delete the actual files under `data/`. A job delete can also remove saved copies from that job. A job that is still processing is refused until it finishes. Saved Videos shows how much space `data/` uses.
+
+## Post Content
+
+**Post Content** connects Instagram with Instagram Login. Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_REDIRECT_URI` once. The redirect URI must be HTTPS, for example `https://reelforge.ak3039370.workers.dev/api/instagram/callback`. The Worker forwards that callback to the app. Local OAuth needs an HTTPS tunnel or the Worker URL, because Instagram rejects a plain localhost redirect. If the Meta app is not configured, the page shows the setup steps. A manual `IG_USER_ID` and `IG_ACCESS_TOKEN` still work as an advanced fallback.
+
+Before other people can connect, Meta needs app review for `instagram_business_content_publish`, and business verification if Meta asks for it. While the app is in Development, only testers can connect.
+
 ## Connect Instagram
 
 1. Your Instagram must be a **Professional** account (Business or Creator).

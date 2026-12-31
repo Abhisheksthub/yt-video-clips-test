@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from .config import settings
-from . import jobs
+from . import jobs, storage
 
 _lock = threading.RLock()
 ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -215,15 +215,28 @@ def latest_post(item: dict, platform: str = "instagram") -> dict:
     return posts[-1] if posts else {}
 
 
-def delete(saved_id: str) -> None:
+def delete(saved_id: str) -> int:
     with _lock:
         items = _read()
         kept = [v for v in items if v.get("id") != saved_id]
         if len(kept) == len(items):
             raise KeyError(saved_id)
         _write(kept)
-    video_path(saved_id).unlink(missing_ok=True)
-    thumb_path(saved_id).unlink(missing_ok=True)
+    freed = storage.remove_file(video_path(saved_id)) + storage.remove_file(thumb_path(saved_id))
+    try:
+        from . import campaigns
+        campaigns.unlink_saved(saved_id)
+    except Exception:
+        pass
+    return freed
+
+
+def delete_for_job(job_id: str) -> int:
+    freed = 0
+    for item in list_videos():
+        if item.get("job_id") == job_id:
+            freed += delete(item["id"])
+    return freed
 
 
 def import_existing() -> int:

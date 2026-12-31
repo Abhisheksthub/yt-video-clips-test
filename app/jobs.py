@@ -125,6 +125,33 @@ def update_clip(job_id: str, clip_id: str, **fields) -> None:
         _write(job)
 
 
+def busy(job: dict) -> bool:
+    if job.get("status") in ("queued", "running"):
+        return True
+    for clip in job.get("clips") or []:
+        if clip.get("status") == "rendering":
+            return True
+        if (clip.get("publish") or {}).get("status") == "publishing":
+            return True
+    return False
+
+
+def drop_clip(job_id: str, clip_id: str) -> None:
+    with _lock:
+        job = _jobs[job_id]
+        before = len(job["clips"])
+        job["clips"] = [c for c in job["clips"] if c["id"] != clip_id]
+        if len(job["clips"]) == before:
+            raise KeyError(clip_id)
+        job["updated"] = time.time()
+        _write(job)
+
+
+def drop_job(job_id: str) -> None:
+    with _lock:
+        _jobs.pop(job_id, None)
+
+
 def load_all() -> None:
     """Load existing jobs from disk at startup; anything mid-run is marked interrupted."""
     with _lock:

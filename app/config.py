@@ -45,6 +45,12 @@ class Settings:
         # --- Instagram Graph API ---
         self.ig_user_id = _env("IG_USER_ID")
         self.ig_access_token = _env("IG_ACCESS_TOKEN")
+        self.instagram_app_id = _env("INSTAGRAM_APP_ID")
+        self.instagram_app_secret = _env("INSTAGRAM_APP_SECRET")
+        self.instagram_redirect_uri = _env(
+            "INSTAGRAM_REDIRECT_URI",
+            "https://reelforge.ak3039370.workers.dev/api/instagram/callback",
+        )
         self.ig_api_host = _env("IG_API_HOST", "graph.facebook.com")
         self.graph_version = _env("GRAPH_VERSION", "v23.0")
         self.public_base_url = _env("PUBLIC_BASE_URL").rstrip("/")
@@ -100,7 +106,13 @@ class Settings:
 
     @property
     def instagram_configured(self) -> bool:
-        return bool(self.ig_user_id and self.ig_access_token)
+        if self.ig_user_id and self.ig_access_token:
+            return True
+        try:
+            from . import ig_oauth
+            return ig_oauth.connected()
+        except Exception:
+            return False
 
 
 settings = Settings()

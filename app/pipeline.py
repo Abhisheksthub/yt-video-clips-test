@@ -237,7 +237,7 @@ def start_saved_publish(saved_id: str) -> None:
     library.record_post(saved_id, "instagram", "publishing")
 
 
-def publish_saved(saved_id: str) -> None:
+def publish_saved(saved_id: str, thumb_offset_ms: int | None = 1500) -> None:
     item = library.get(saved_id)
     if not item:
         return
@@ -250,9 +250,14 @@ def publish_saved(saved_id: str) -> None:
             if job_id and jobs.get_job(job_id):
                 jobs.log(job_id, f"[instagram] {msg}")
 
-        res = instagram.publish_reel(path, caption, public_url, log=_log)
+        res = instagram.publish_reel(path, caption, public_url, thumb_offset_ms=thumb_offset_ms, log=_log)
         library.record_post(saved_id, "instagram", "published",
                             media_id=res["media_id"], permalink=res["permalink"] or "")
+        try:
+            from . import campaigns
+            campaigns.mark_posted_for_saved(saved_id)
+        except Exception:
+            pass
         if job_id and clip_id and jobs.get_job(job_id):
             jobs.update_clip(job_id, clip_id, publish={
                 "status": "published", "media_id": res["media_id"],

@@ -133,6 +133,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
       <a href="#/edit" data-route="edit">Edit Studio</a>
       <a href="#/ugc" data-route="ugc">UGC Content</a>
       <a href="#/campaigns" data-route="campaigns">Campaigns</a>
+      <a href="#/post" data-route="post">Post Content</a>
       <a href="#/saved" data-route="saved">Saved Videos</a>
     </nav>
     <small>Finished Reels live in Saved Videos.</small>
@@ -309,10 +310,41 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
         </div>
       </section>
 
+      <section class="view" id="view-post">
+        <h1>Post Content</h1>
+        <p class="lead">Connect Instagram, then post saved Reels. Other platforms are listed for later.</p>
+        <div class="card" id="igCard">
+          <h2>Instagram</h2>
+          <div id="igBody"><p class="hint">Checking Instagram…</p></div>
+        </div>
+        <div class="card">
+          <h2>Post a Reel</h2>
+          <div id="postPicker" class="hist"><small style="color:var(--muted)">No saved videos yet.</small></div>
+          <label for="postCaption" style="margin-top:12px">Caption</label>
+          <textarea id="postCaption"></textarea>
+          <label for="postTags">Hashtags</label>
+          <input type="text" id="postTags">
+          <label for="postThumb">Cover frame offset (ms)</label>
+          <input type="number" id="postThumb" value="1500" min="0" step="100">
+          <button type="button" class="big" id="postNow">Post now</button>
+          <div class="msg" id="postMsg"></div>
+          <div class="err" id="postErr"></div>
+        </div>
+        <div class="card">
+          <h2>More platforms</h2>
+          <p class="hint">YouTube Shorts, TikTok, Facebook, and LinkedIn — coming soon.</p>
+        </div>
+      </section>
+
       <section class="view" id="view-saved">
         <h1>Saved Videos</h1>
         <p class="lead">Every finished render lands here. Download, post, reopen in Edit Studio, or delete from this library.</p>
         <div class="card">
+          <div class="msg" id="storageLine">Storage: …</div>
+          <div class="actions" style="margin:8px 0">
+            <button type="button" class="ghost" id="savedSelectAll">Select all</button>
+            <button type="button" class="ghost" id="savedBulkDelete">Delete selected</button>
+          </div>
           <div class="toolbar">
             <input type="search" id="savedSearch" placeholder="Search title, caption, or hashtags">
             <select id="savedFilter">
@@ -435,7 +467,7 @@ function musicOptions(selected) {
 function parseRoute() {
   const raw = (location.hash || "#/youtube").replace(/^#\/?/, "");
   const parts = raw.split("/").filter(Boolean);
-  const view = ["youtube","upload","edit","ugc","campaigns","saved"].includes(parts[0]) ? parts[0] : "youtube";
+  const view = ["youtube","upload","edit","ugc","campaigns","post","saved"].includes(parts[0]) ? parts[0] : "youtube";
   return {view, job: parts[1] || "", clip: parts[2] || ""};
 }
 
@@ -470,6 +502,8 @@ function route() {
   if (r.view === "saved") loadSaved().catch(() => {});
   if (r.view === "ugc") loadUgc().catch(() => {});
   if (r.view === "campaigns") loadCampaigns().catch(() => {});
+  if (r.view === "post") loadPost().catch(() => {});
+  if (r.view === "saved") loadStorage().catch(() => {});
 }
 
 async function loadHealth() {
@@ -495,9 +529,14 @@ async function loadHist() {
   const list = await api("/api/jobs");
   if (!list.length) return;
   $("hist").innerHTML = list.map(j =>
-    `<button data-job="${j.id}" data-source="${esc(j.source || "youtube")}"><span>${esc(j.title || j.filename || j.url)}</span><small>${esc(j.status)} · ${j.clips} clips</small></button>`).join("");
+    `<div class="actions"><button data-job="${j.id}" data-source="${esc(j.source || "youtube")}"><span>${esc(j.title || j.filename || j.url)}</span><small>${esc(j.status)} · ${j.clips} clips</small></button><button type="button" class="ghost" data-del-job="${j.id}">Delete whole job</button></div>`).join("");
 }
 $("hist").addEventListener("click", e => {
+  const del = e.target.closest("[data-del-job]");
+  if (del) {
+    deleteJob(del.dataset.delJob);
+    return;
+  }
   const b = e.target.closest("[data-job]");
   if (!b) return;
   const dest = b.dataset.source === "upload" ? "#/upload" : "#/youtube";
@@ -734,6 +773,7 @@ function renderClips(job) {
           <label class="check"><input type="checkbox" data-f="progress_bar" ${eo.progress_bar?"checked":""}> Progress bar</label>
         </details>
         <button class="ghost" data-act="rerender" ${c.status === "rendering" ? "disabled" : ""}>Re-render</button>
+        <button class="ghost" data-act="delete-clip">Delete clip</button>
         ${ready ? `<a href="#/edit/${job.id}/${c.id}" style="font-size:13px">Edit this clip</a>` : ""}
         ${ready ? `<a href="#/saved" style="font-size:13px">Saved ✓ — view in Saved Videos</a>` : ""}
         ${note}
@@ -783,6 +823,11 @@ $("grid").addEventListener("click", async e => {
   try {
     if (btn.dataset.act === "rerender") {
       await api(`/api/jobs/${currentJob}/clips/${id}/rerender`, {method: "POST", body: JSON.stringify(clipPayload(card))});
+    } else if (btn.dataset.act === "delete-clip") {
+      if (!confirm("Delete this clip and its files from disk?")) { btn.disabled = false; return; }
+      const also = confirm("Also delete its saved copy? OK = yes.");
+      const res = await api(`/api/jobs/${currentJob}/clips/${id}?delete_saved=${also ? "true" : "false"}`, {method: "DELETE"});
+      alert("Deleted. Freed " + res.freed + ".");
     } else if (btn.dataset.act === "preview-music") {
       previewTrack(card.querySelector('[data-f=music]').value);
       btn.disabled = false;
@@ -805,8 +850,19 @@ async function loadEditables() {
     <div class="cbody">
       <div class="why"><b>${esc(c.title)}</b><br>${Math.round(c.duration || 0)}s</div>
       <a href="#/edit/${c.job_id}/${c.clip_id}">Open in Edit Studio</a>
+      <button type="button" class="ghost" data-del-edit="${c.job_id}/${c.clip_id}">Delete clip</button>
     </div></div>`).join("");
 }
+$("editGrid").addEventListener("click", e => {
+  const b = e.target.closest("[data-del-edit]");
+  if (!b) return;
+  const [jobId, clipId] = b.dataset.delEdit.split("/");
+  if (!confirm("Delete this clip and its files from disk?")) return;
+  const also = confirm("Also delete its saved copy? OK = yes.");
+  api(`/api/jobs/${jobId}/clips/${clipId}?delete_saved=${also ? "true" : "false"}`, {method: "DELETE"})
+    .then(res => { alert("Deleted. Freed " + res.freed + "."); return loadEditables(); })
+    .catch(err => alert(err.message));
+});
 
 function postState(video) {
   const posts = (video.posts || []).filter(p => p.platform === "instagram");
@@ -834,6 +890,7 @@ async function loadSaved() {
     else if (post.status === "error") status = `<div class="pub bad">Post failed: ${esc(post.error)}</div>`;
     const locked = post.status === "published" || post.status === "publishing";
     return `<div class="clip" data-saved="${v.id}">
+      <label class="check"><input type="checkbox" data-pick="${v.id}"><span>Select</span></label>
       <div class="vid"><span class="badge">${esc(SOURCE_LABEL[v.source_type] || v.source_type)}</span>
         <video controls playsinline preload="metadata" poster="${esc(v.thumb_url || "")}" src="${esc(v.video_url)}"></video></div>
       <div class="cbody">
@@ -862,9 +919,11 @@ $("savedGrid").addEventListener("click", async e => {
   const card = btn.closest("[data-saved]"); const id = card.dataset.saved;
   try {
     if (btn.dataset.act === "delete") {
-      if (!confirm("Delete this saved video? The file will be removed from the library.")) return;
-      await api("/api/saved/" + id, {method: "DELETE"});
+      if (!confirm("Delete this saved video and its files from disk?")) return;
+      const res = await api("/api/saved/" + id, {method: "DELETE"});
+      alert("Deleted. Freed " + (res.freed || "space") + ".");
       await loadSaved();
+      loadStorage().catch(() => {});
       return;
     }
     if (btn.dataset.act === "post") {
@@ -917,8 +976,8 @@ async function loadUgc() {
   fillVoices();
   const data = await api("/api/ugc");
   const projects = data.projects || [];
-  $("ugcList").innerHTML = projects.length ? projects.map(p =>
-    `<button data-ugc="${p.id}"><span>${esc(p.title)}</span><small>${esc(p.status)} · ${p.scenes} scenes</small></button>`).join("")
+      $("ugcList").innerHTML = projects.length ? projects.map(p =>
+    `<div class="actions"><button data-ugc="${p.id}"><span>${esc(p.title)}</span><small>${esc(p.status)} · ${p.scenes} scenes</small></button><button type="button" class="ghost" data-del-ugc="${p.id}">Delete</button></div>`).join("")
     : '<small style="color:var(--muted)">No UGC projects yet.</small>';
   const handoff = sessionStorage.getItem("ugcOpen");
   if (handoff) { sessionStorage.removeItem("ugcOpen"); await openUgc(handoff); }
@@ -986,6 +1045,12 @@ async function saveScenes() {
 }
 
 $("ugcList").addEventListener("click", e => {
+  const del = e.target.closest("[data-del-ugc]");
+  if (del) {
+    if (!confirm("Delete this UGC project and its files from disk?")) return;
+    api("/api/ugc/" + del.dataset.delUgc, {method: "DELETE"}).then(() => { ugcProject = null; return loadUgc(); }).catch(err => { $("ugcErr").textContent = err.message; });
+    return;
+  }
   const b = e.target.closest("[data-ugc]");
   if (b) openUgc(b.dataset.ugc).catch(err => { $("ugcErr").textContent = err.message; });
 });
@@ -1253,6 +1318,106 @@ $("campCalendar").addEventListener("click", e => {
   const card = document.querySelector(`#campPosts [data-post="${chip.dataset.post}"]`);
   if (card) card.scrollIntoView({behavior: "smooth", block: "center"});
 });
+
+async function loadStorage() {
+  const data = await api("/api/storage");
+  if ($("storageLine")) $("storageLine").textContent = "Storage: " + data.label + " in the data folder.";
+}
+async function deleteJob(id) {
+  if (!confirm("Delete this whole job and its files from disk?")) return;
+  const also = confirm("Also delete saved copies from this job? OK = yes.");
+  try {
+    const res = await api(`/api/jobs/${id}?delete_saved=${also ? "true" : "false"}`, {method: "DELETE"});
+    alert("Deleted. Freed " + res.freed + ".");
+    if (currentJob === id) currentJob = null;
+    loadHist();
+  } catch (e) { alert(e.message); }
+}
+$("savedSelectAll").onclick = () => document.querySelectorAll("#savedGrid [data-pick]").forEach(el => { el.checked = true; });
+$("savedBulkDelete").onclick = async () => {
+  const ids = [...document.querySelectorAll("#savedGrid [data-pick]:checked")].map(el => el.dataset.pick);
+  if (!ids.length) return alert("Select at least one video.");
+  if (!confirm("Delete " + ids.length + " saved video(s) and their files from disk?")) return;
+  try {
+    const res = await api("/api/saved/bulk-delete", {method: "POST", body: JSON.stringify({ids})});
+    alert("Deleted. Freed " + res.freed + ".");
+    loadSaved(); loadStorage();
+  } catch (e) { alert(e.message); }
+};
+
+async function loadPost() {
+  const status = await api("/api/instagram/status");
+  const body = $("igBody");
+  if (!status.app_configured && !status.connected && !status.manual) {
+    body.innerHTML = `<p>Instagram is not connected. Finish this setup once:</p><ol>${(status.setup_steps || []).map(s => `<li>${esc(s)}</li>`).join("")}</ol>
+      <p class="hint">Redirect URI: ${esc(status.redirect_uri || "")}</p>
+      <button type="button" id="igConnect">Connect Instagram</button>
+      <details style="margin-top:10px"><summary>Advanced: manual token</summary><p class="hint">You can still set IG_USER_ID and IG_ACCESS_TOKEN in .env.</p></details>`;
+  } else if (status.connected) {
+    const exp = status.expires_at ? new Date(status.expires_at * 1000).toLocaleString() : "";
+    body.innerHTML = `<div class="actions">${status.profile_picture_url ? `<img alt="" src="${esc(status.profile_picture_url)}" style="width:48px;height:48px;border-radius:99px">` : ""}
+      <div><b>@${esc(status.username || "instagram")}</b><div class="hint">${esc(status.account_type || "connected")} · expires ${esc(exp)}</div></div></div>
+      <button type="button" class="ghost" id="igDisconnect">Disconnect</button>`;
+  } else {
+    body.innerHTML = `<p class="hint">${status.manual ? "Using the manual token from .env." : "Instagram app is configured."}</p>
+      <button type="button" id="igConnect">Connect Instagram</button>
+      <details style="margin-top:10px"><summary>Advanced: manual token</summary><p class="hint">IG_USER_ID and IG_ACCESS_TOKEN still work as a fallback.</p></details>`;
+  }
+  const connect = $("igConnect");
+  if (connect) connect.onclick = async () => {
+    const res = await api("/api/instagram/connect");
+    if (!res.ok) { loadPost(); return; }
+    location.href = res.url;
+  };
+  const disc = $("igDisconnect");
+  if (disc) disc.onclick = async () => { await api("/api/instagram/disconnect", {method: "POST"}); loadPost(); };
+  const saved = await api("/api/saved");
+  const videos = saved.videos || [];
+  $("postPicker").innerHTML = videos.length ? videos.map(v =>
+    `<label class="check"><input type="checkbox" data-post-pick="${v.id}" data-caption="${esc(v.caption || "")}" data-tags="${esc((v.hashtags || []).join(" "))}"><span>${esc(v.title)}</span></label>`).join("")
+    : '<small style="color:var(--muted)">No saved videos yet.</small>';
+}
+$("postPicker").addEventListener("change", e => {
+  const box = e.target.closest("[data-post-pick]");
+  if (!box || !box.checked) return;
+  $("postCaption").value = box.dataset.caption || "";
+  $("postTags").value = box.dataset.tags || "";
+});
+$("postNow").onclick = async () => {
+  $("postErr").textContent = "";
+  const ids = [...document.querySelectorAll("[data-post-pick]:checked")].map(el => el.dataset.postPick);
+  if (!ids.length) { $("postErr").textContent = "Pick at least one saved video."; return; }
+  $("postNow").disabled = true;
+  try {
+    for (const id of ids) {
+      $("postMsg").textContent = "Posting…";
+      await api("/api/saved/" + id, {method: "PATCH", body: JSON.stringify({
+        caption: $("postCaption").value,
+        hashtags: $("postTags").value.split(/\s+/).filter(Boolean)
+      })});
+      await api(`/api/saved/${id}/publish?thumb_offset_ms=${+$("postThumb").value || 1500}`, {method: "POST"});
+    }
+    for (let i = 0; i < 40; i++) {
+      const items = await Promise.all(ids.map(id => api("/api/saved/" + id)));
+      const done = items.every(v => {
+        const posts = (v.posts || []).filter(p => p.platform === "instagram");
+        const last = posts[posts.length - 1] || {};
+        return last.status === "published" || last.status === "error";
+      });
+      if (done) {
+        $("postMsg").innerHTML = items.map(v => {
+          const posts = (v.posts || []).filter(p => p.platform === "instagram");
+          const last = posts[posts.length - 1] || {};
+          if (last.status === "published") return `${esc(v.title)} posted${last.permalink ? ` · <a href="${esc(last.permalink)}" target="_blank" rel="noopener">view</a>` : ""}`;
+          return `${esc(v.title)} failed: ${esc(last.error || "unknown error")}`;
+        }).join("<br>");
+        break;
+      }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  } catch (e) { $("postErr").textContent = e.message; }
+  $("postNow").disabled = false;
+};
 
 route();
 loadHealth().catch(() => {});
