@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clipper, downloader, instagram, jobs, library, pipeline, render, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
+from app import campaigns, clipper, downloader, instagram, jobs, library, pipeline, render, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -359,10 +359,12 @@ with TestClient(app) as client:
     check(home.status_code == 200 and "Upload Raw Video" in home.text and "Full Reel Edit" in home.text,
           "GET / serves the UI with upload + edit modes")
     check("#/youtube" in home.text and "#/upload" in home.text and "#/edit" in home.text
-          and "#/ugc" in home.text and "#/saved" in home.text and "hashchange" in home.text,
+          and "#/ugc" in home.text and "#/campaigns" in home.text and "#/saved" in home.text and "hashchange" in home.text,
           "UI exposes hash routes for the sidebar views")
     check("Write script" in home.text and "Assemble ad" in home.text and "Saved Videos" in home.text,
           "UI includes the UGC ad builder and Saved Videos")
+    check("Generate strategy and calendar" in home.text and "Export CSV" in home.text,
+          "UI includes the campaigns planner")
     check("Saved ✓ — view in Saved Videos" in home.text,
           "generation review points finished clips at Saved Videos")
     check(h.get("max_upload_mb") and ".mp4" in h.get("upload_extensions", []), "health reports upload limits")
@@ -709,6 +711,56 @@ with TestClient(app) as client:
           "UGC ad can be opened in Edit Studio")
     listed = client.get("/api/ugc").json()["projects"]
     check(any(p["id"] == pid for p in listed), "past UGC projects are listed")
+
+    # ---- Campaigns ----
+    daily = campaigns.schedule_dates(campaigns.normalize({
+        "name": "30-Day Trading Challenge", "duration": 30, "start": "2026-01-01", "frequency": "daily"}))
+    check(len(daily) == 30 and daily[0] == "2026-01-01" and daily[-1] == "2026-01-30",
+          "daily 30-day schedule has one post per day")
+    weekly = campaigns.schedule_dates(campaigns.normalize({
+        "name": "3x", "duration": 30, "start": "2026-01-01", "frequency": "weekly", "posts_per_week": 3}))
+    check(10 <= len(weekly) <= 15 and len(set(weekly)) == len(weekly),
+          f"3x/week schedule spreads posts across the month ({len(weekly)})")
+    created_c = client.post("/api/campaigns", json={
+        "name": "30-Day Trading Challenge", "niche": "trading", "goal": "Post one lesson every day",
+        "audience": "new traders", "duration": 30, "start": "2026-01-01", "frequency": "daily",
+        "language": "hinglish", "content_mix": ["talking-head", "ugc", "clip"]})
+    check(created_c.status_code == 200, "campaign created")
+    camp_id = created_c.json()["id"]
+    generated = client.post(f"/api/campaigns/{camp_id}/generate")
+    check(generated.status_code == 200 and generated.json()["strategy"]["source"] == "template",
+          "offline strategy fallback builds a campaign plan")
+    posts = generated.json()["posts"]
+    check(len(posts) == 30 and posts[0]["script"] and posts[0]["status"] == "scripted",
+          "30-day daily calendar is generated in batches")
+    check(len({p["date"] for p in posts}) == 30, "each daily post has its own date")
+    first = posts[0]
+    edited = client.patch(f"/api/campaigns/{camp_id}/posts/{first['id']}", json={
+        "script": "Edited trading script", "date": "2026-01-03", "status": "filmed"})
+    moved = next(p for p in edited.json()["posts"] if p["id"] == first["id"])
+    check(moved["script"] == "Edited trading script" and moved["date"] == "2026-01-03" and moved["status"] == "filmed",
+          "post edit, reschedule, and status flow persist")
+    regen = client.post(f"/api/campaigns/{camp_id}/posts/{first['id']}/regenerate")
+    check(regen.status_code == 200 and next(p for p in regen.json()["posts"] if p["id"] == first["id"])["script"],
+          "one post can be regenerated")
+    dup = client.post(f"/api/campaigns/{camp_id}/posts/{first['id']}/duplicate")
+    check(len(dup.json()["posts"]) == 31, "post can be duplicated")
+    hand = client.post(f"/api/campaigns/{camp_id}/posts/{first['id']}/ugc")
+    check(hand.status_code == 200 and hand.json()["ugc"]["brief"]["custom_script"] and hand.json()["ugc"]["scenes"],
+          "UGC hand-off pre-fills a project from the post script")
+    saved_one = client.get("/api/saved").json()["videos"][0]
+    attached = client.post(f"/api/campaigns/{camp_id}/posts/{first['id']}/attach", json={"saved_id": saved_one["id"]})
+    linked = next(p for p in attached.json()["posts"] if p["id"] == first["id"])
+    check(linked["saved_id"] == saved_one["id"] and linked["status"] == "edited" and linked.get("thumb_url") is not None,
+          "attaching a saved video marks the post edited")
+    csv_body = client.get(f"/api/campaigns/{camp_id}/export.csv")
+    md_body = client.get(f"/api/campaigns/{camp_id}/export.md")
+    check(csv_body.status_code == 200 and "Edited trading script" not in csv_body.text and "Day 1" in csv_body.text,
+          "CSV export includes the calendar")
+    check(md_body.status_code == 200 and "30-Day Trading Challenge" in md_body.text, "Markdown script doc exports")
+    check(any(c["id"] == camp_id for c in client.get("/api/campaigns").json()["campaigns"]), "campaigns are listed")
+    check(client.patch(f"/api/campaigns/{camp_id}", json={"archived": True}).json()["archived"] is True, "campaign can be archived")
+    check(client.delete(f"/api/campaigns/{camp_id}").status_code == 200, "campaign can be deleted")
 
     # auth middleware
     settings.app_password = "pw123"

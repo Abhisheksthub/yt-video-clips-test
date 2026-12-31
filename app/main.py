@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import downloader, instagram, jobs, library, pipeline, publishers, render, studio, style, trends, ugc, ugc_media, ugc_render, upload
+from . import campaigns, downloader, instagram, jobs, library, pipeline, publishers, render, studio, style, trends, ugc, ugc_media, ugc_render, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -901,6 +901,134 @@ def ugc_ad_file(project_id: str, ext: str, aspect: str = "9:16"):
     if not path.is_file():
         raise HTTPException(404, "Ad is not rendered yet")
     return FileResponse(path, media_type="video/mp4" if ext == "mp4" else "image/jpeg")
+
+
+def _campaign_or_404(campaign_id: str) -> dict:
+    if not ID_RE.match(campaign_id):
+        raise HTTPException(404, "Campaign not found")
+    item = campaigns.get(campaign_id)
+    if not item:
+        raise HTTPException(404, "Campaign not found")
+    return item
+
+
+@app.get("/api/campaigns")
+def list_campaigns(archived: bool = False):
+    return {"campaigns": campaigns.list_campaigns(include_archived=archived)}
+
+
+@app.post("/api/campaigns")
+async def create_campaign(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Campaign must be a JSON object")
+    if not str(body.get("name") or "").strip():
+        raise HTTPException(400, "Give the campaign a name.")
+    return campaigns.create(body)
+
+
+@app.get("/api/campaigns/{campaign_id}")
+def get_campaign(campaign_id: str):
+    return _campaign_or_404(campaign_id)
+
+
+@app.patch("/api/campaigns/{campaign_id}")
+async def patch_campaign(campaign_id: str, request: Request):
+    _campaign_or_404(campaign_id)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Update must be a JSON object")
+    if "archived" in body and len(body) == 1:
+        return campaigns.update(campaign_id, archived=bool(body["archived"]))
+    return campaigns.save_brief(campaign_id, body)
+
+
+@app.delete("/api/campaigns/{campaign_id}")
+def delete_campaign(campaign_id: str):
+    _campaign_or_404(campaign_id)
+    campaigns.delete(campaign_id)
+    return {"ok": True}
+
+
+@app.post("/api/campaigns/{campaign_id}/generate")
+def generate_campaign(campaign_id: str):
+    _campaign_or_404(campaign_id)
+    return campaigns.generate(campaign_id)
+
+
+@app.patch("/api/campaigns/{campaign_id}/posts/{post_id}")
+async def patch_campaign_post(campaign_id: str, post_id: str, request: Request):
+    _campaign_or_404(campaign_id)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Update must be a JSON object")
+    try:
+        return campaigns.update_post(campaign_id, post_id, body)
+    except KeyError:
+        raise HTTPException(404, "Post not found")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/campaigns/{campaign_id}/posts/{post_id}/regenerate")
+def regenerate_campaign_post(campaign_id: str, post_id: str):
+    _campaign_or_404(campaign_id)
+    try:
+        return campaigns.regenerate_post(campaign_id, post_id)
+    except KeyError:
+        raise HTTPException(404, "Post not found")
+
+
+@app.post("/api/campaigns/{campaign_id}/posts/{post_id}/duplicate")
+def duplicate_campaign_post(campaign_id: str, post_id: str):
+    _campaign_or_404(campaign_id)
+    try:
+        return campaigns.duplicate_post(campaign_id, post_id)
+    except KeyError:
+        raise HTTPException(404, "Post not found")
+
+
+@app.delete("/api/campaigns/{campaign_id}/posts/{post_id}")
+def delete_campaign_post(campaign_id: str, post_id: str):
+    _campaign_or_404(campaign_id)
+    try:
+        return campaigns.delete_post(campaign_id, post_id)
+    except KeyError:
+        raise HTTPException(404, "Post not found")
+
+
+@app.post("/api/campaigns/{campaign_id}/posts/{post_id}/attach")
+async def attach_campaign_post(campaign_id: str, post_id: str, request: Request):
+    _campaign_or_404(campaign_id)
+    body = await request.json()
+    saved_id = str((body or {}).get("saved_id") or "")
+    try:
+        return campaigns.attach_saved(campaign_id, post_id, saved_id)
+    except KeyError:
+        raise HTTPException(404, "Post or saved video not found")
+
+
+@app.post("/api/campaigns/{campaign_id}/posts/{post_id}/ugc")
+def campaign_post_ugc(campaign_id: str, post_id: str):
+    _campaign_or_404(campaign_id)
+    try:
+        return campaigns.handoff_ugc(campaign_id, post_id)
+    except KeyError:
+        raise HTTPException(404, "Post not found")
+
+
+@app.get("/api/campaigns/{campaign_id}/export.csv")
+def export_campaign_csv(campaign_id: str):
+    _campaign_or_404(campaign_id)
+    body = campaigns.export_csv(campaign_id)
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="campaign-{campaign_id}.csv"'})
+
+
+@app.get("/api/campaigns/{campaign_id}/export.md")
+def export_campaign_md(campaign_id: str):
+    _campaign_or_404(campaign_id)
+    body = campaigns.export_markdown(campaign_id)
+    return Response(body, media_type="text/markdown", headers={"Content-Disposition": f'attachment; filename="campaign-{campaign_id}.md"'})
 
 
 @app.get("/media/{job_id}/{clip_id}.{ext}")

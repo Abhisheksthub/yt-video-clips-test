@@ -102,6 +102,14 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 .actions a,.actions button{font-size:13px}
 .scene{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--panel2);margin-top:10px}
 .scene img,.scene video{width:100%;max-height:220px;object-fit:cover;border-radius:10px;background:#000;margin-top:8px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.cal .dow,.cal .day{min-height:78px;border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--panel2);font-size:12px}
+.cal .dow{min-height:auto;color:var(--muted);text-align:center}
+.cal .day.out{opacity:.35}
+.cal .chip{display:block;margin-top:4px;padding:3px 6px;border-radius:8px;background:#221824;cursor:grab}
+.progress{height:8px;background:var(--panel2);border-radius:99px;overflow:hidden;margin:8px 0}
+.progress>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+@media (max-width:640px){.cal{grid-template-columns:repeat(2,1fr)}.cal .dow{display:none}}
 .stepsbar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
 .stepsbar span{font-size:12px;padding:5px 9px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
 @media (max-width:860px){
@@ -124,6 +132,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
       <a href="#/upload" data-route="upload">Upload Raw Video</a>
       <a href="#/edit" data-route="edit">Edit Studio</a>
       <a href="#/ugc" data-route="ugc">UGC Content</a>
+      <a href="#/campaigns" data-route="campaigns">Campaigns</a>
       <a href="#/saved" data-route="saved">Saved Videos</a>
     </nav>
     <small>Finished Reels live in Saved Videos.</small>
@@ -241,6 +250,62 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
             <video id="ugcPlayer" controls playsinline style="width:100%;max-width:320px;background:#000;border-radius:12px"></video>
             <p class="hint"><a href="#/saved">Saved ✓ — view in Saved Videos</a> · <a href="#" id="ugcEditLink">Open in Edit Studio</a></p>
           </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-campaigns">
+        <h1>Campaigns</h1>
+        <p class="lead">Plan a posting calendar, write the scripts, and hand each post to UGC or a saved video. Mark posts as posted yourself.</p>
+        <div class="card">
+          <h2>Your campaigns</h2>
+          <div class="hist" id="campList"><small style="color:var(--muted)">No campaigns yet.</small></div>
+        </div>
+        <div class="card">
+          <h2>New campaign</h2>
+          <div class="row">
+            <div><label for="campName">Name</label><input type="text" id="campName" maxlength="120" placeholder="30-Day Trading Challenge"></div>
+            <div><label for="campNiche">Niche / topic</label><input type="text" id="campNiche" maxlength="160" placeholder="trading"></div>
+            <div><label for="campGoal">Goal</label><input type="text" id="campGoal" maxlength="240" placeholder="Post one lesson every day"></div>
+            <div><label for="campAudience">Audience</label><input type="text" id="campAudience" maxlength="200" placeholder="new traders"></div>
+            <div><label for="campDuration">Duration</label><select id="campDuration"><option>7</option><option>14</option><option selected>30</option><option>60</option><option>90</option></select></div>
+            <div><label for="campStart">Start date</label><input type="text" id="campStart" placeholder="YYYY-MM-DD"></div>
+            <div><label for="campFreq">Posting frequency</label><select id="campFreq"><option value="daily">Daily</option><option value="weekly">X per week</option><option value="weekdays">Specific weekdays</option><option value="per_day">Posts per day</option></select></div>
+            <div><label for="campPerWeek">Posts per week</label><input type="number" id="campPerWeek" value="3" min="1" max="7"></div>
+            <div><label for="campWeekdays">Weekdays</label><input type="text" id="campWeekdays" placeholder="mon wed fri"></div>
+            <div><label for="campPerDay">Posts per day</label><input type="number" id="campPerDay" value="1" min="1" max="4"></div>
+            <div><label for="campLang">Language</label><select id="campLang"><option value="en">English</option><option value="hinglish">Hinglish</option></select></div>
+            <div><label for="campTone">Tone</label><input type="text" id="campTone" value="friendly"></div>
+          </div>
+          <label class="check"><input type="checkbox" id="campIg" checked><span>Instagram Reels</span></label>
+          <label class="check"><input type="checkbox" id="campTalk" checked><span>Talking-head reels</span></label>
+          <label class="check"><input type="checkbox" id="campClip" checked><span>YouTube clips</span></label>
+          <label class="check"><input type="checkbox" id="campUgc" checked><span>UGC ads</span></label>
+          <label class="check"><input type="checkbox" id="campOther"><span>Carousels / other (label only)</span></label>
+          <label for="campNotes" style="margin-top:12px">Notes or reference content</label>
+          <textarea id="campNotes" maxlength="2000"></textarea>
+          <button type="button" class="big" id="campCreate">Create campaign</button>
+          <div class="err" id="campErr"></div>
+        </div>
+        <div class="card hidden" id="campPlan">
+          <h2 id="campTitle">Campaign</h2>
+          <div class="progress"><i id="campBar" style="width:0"></i></div>
+          <div class="msg" id="campProgress"></div>
+          <div class="actions">
+            <button type="button" id="campGenerate">Generate strategy and calendar</button>
+            <button type="button" class="ghost" id="campCalBtn">Calendar</button>
+            <button type="button" class="ghost" id="campListBtn">List</button>
+            <a id="campCsv" href="#">Export CSV</a>
+            <a id="campMd" href="#">Export Markdown</a>
+            <button type="button" class="ghost" id="campArchive">Archive</button>
+            <button type="button" class="ghost" id="campDelete">Delete</button>
+          </div>
+          <div id="campStrategy" class="hint" style="margin-top:10px"></div>
+          <div class="toolbar" style="margin-top:12px">
+            <select id="campStatusFilter"><option value="">All statuses</option></select>
+            <select id="campPillarFilter"><option value="">All pillars</option></select>
+          </div>
+          <div id="campCalendar" class="cal"></div>
+          <div id="campPosts"></div>
         </div>
       </section>
 
@@ -370,7 +435,7 @@ function musicOptions(selected) {
 function parseRoute() {
   const raw = (location.hash || "#/youtube").replace(/^#\/?/, "");
   const parts = raw.split("/").filter(Boolean);
-  const view = ["youtube","upload","edit","ugc","saved"].includes(parts[0]) ? parts[0] : "youtube";
+  const view = ["youtube","upload","edit","ugc","campaigns","saved"].includes(parts[0]) ? parts[0] : "youtube";
   return {view, job: parts[1] || "", clip: parts[2] || ""};
 }
 
@@ -404,6 +469,7 @@ function route() {
   if (r.view === "edit") loadEditables().catch(() => {});
   if (r.view === "saved") loadSaved().catch(() => {});
   if (r.view === "ugc") loadUgc().catch(() => {});
+  if (r.view === "campaigns") loadCampaigns().catch(() => {});
 }
 
 async function loadHealth() {
@@ -854,7 +920,9 @@ async function loadUgc() {
   $("ugcList").innerHTML = projects.length ? projects.map(p =>
     `<button data-ugc="${p.id}"><span>${esc(p.title)}</span><small>${esc(p.status)} · ${p.scenes} scenes</small></button>`).join("")
     : '<small style="color:var(--muted)">No UGC projects yet.</small>';
-  if (ugcProject) await openUgc(ugcProject.id);
+  const handoff = sessionStorage.getItem("ugcOpen");
+  if (handoff) { sessionStorage.removeItem("ugcOpen"); await openUgc(handoff); }
+  else if (ugcProject) await openUgc(ugcProject.id);
 }
 
 async function openUgc(id) {
@@ -1024,6 +1092,167 @@ $("ugcRender").onclick = async () => {
     openUgc(ugcProject.id);
   } catch (e) { $("ugcErr").textContent = e.message; }
 };
+
+let campaign = null, campView = "calendar";
+const STATUSES = ["idea","scripted","filmed","edited","scheduled","posted"];
+
+async function loadCampaigns() {
+  const data = await api("/api/campaigns");
+  const items = data.campaigns || [];
+  $("campList").innerHTML = items.length ? items.map(c =>
+    `<button data-camp="${c.id}"><span>${esc(c.name)}</span><small>${c.posted}/${c.posts} posted</small></button>`).join("")
+    : '<small style="color:var(--muted)">No campaigns yet.</small>';
+  if (campaign) await openCampaign(campaign.id);
+}
+
+function campBrief() {
+  const mix = [];
+  if ($("campTalk").checked) mix.push("talking-head");
+  if ($("campClip").checked) mix.push("clip");
+  if ($("campUgc").checked) mix.push("ugc");
+  if ($("campOther").checked) mix.push("carousel");
+  return {
+    name: $("campName").value.trim(), niche: $("campNiche").value.trim(), goal: $("campGoal").value.trim(),
+    audience: $("campAudience").value.trim(), duration: +$("campDuration").value, start: $("campStart").value.trim(),
+    frequency: $("campFreq").value, posts_per_week: +$("campPerWeek").value,
+    weekdays: $("campWeekdays").value.split(/\s+/).filter(Boolean), posts_per_day: +$("campPerDay").value,
+    platforms: $("campIg").checked ? ["instagram"] : ["instagram"], content_mix: mix,
+    language: $("campLang").value, tone: $("campTone").value.trim(), notes: $("campNotes").value.trim()
+  };
+}
+
+async function openCampaign(id) {
+  campaign = await api("/api/campaigns/" + id);
+  $("campPlan").classList.remove("hidden");
+  $("campTitle").textContent = campaign.name;
+  const posts = campaign.posts || [];
+  const posted = posts.filter(p => p.status === "posted").length;
+  $("campBar").style.width = (posts.length ? Math.round(posted / posts.length * 100) : 0) + "%";
+  $("campProgress").textContent = posts.length ? `${posted}/${posts.length} posted` : "Generate the calendar to plan posts.";
+  $("campCsv").href = `/api/campaigns/${campaign.id}/export.csv`;
+  $("campMd").href = `/api/campaigns/${campaign.id}/export.md`;
+  const st = campaign.strategy || {};
+  $("campStrategy").textContent = st.positioning ? `${st.positioning} Pillars: ${(st.pillars || []).join(", ")}` : "";
+  $("campStatusFilter").innerHTML = '<option value="">All statuses</option>' + STATUSES.map(s => `<option value="${s}">${s}</option>`).join("");
+  const pillars = [...new Set(posts.map(p => p.pillar).filter(Boolean))];
+  $("campPillarFilter").innerHTML = '<option value="">All pillars</option>' + pillars.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  renderCampaign();
+}
+
+function filteredPosts() {
+  const status = $("campStatusFilter").value, pillar = $("campPillarFilter").value;
+  return (campaign.posts || []).filter(p => (!status || p.status === status) && (!pillar || p.pillar === pillar));
+}
+
+function renderCampaign() {
+  const posts = filteredPosts();
+  $("campCalendar").classList.toggle("hidden", campView !== "calendar");
+  $("campPosts").classList.toggle("hidden", campView !== "list");
+  if (campView === "calendar") {
+    const start = campaign.start || new Date().toISOString().slice(0, 10);
+    const first = new Date(start + "T00:00:00");
+    const gridStart = new Date(first); gridStart.setDate(first.getDate() - ((first.getDay() + 6) % 7));
+    let html = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => `<div class="dow">${d}</div>`).join("");
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(gridStart); d.setDate(gridStart.getDate() + i);
+      const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      const dayPosts = posts.filter(p => p.date === iso);
+      html += `<div class="day" data-date="${iso}"><b>${d.getDate()}</b>${dayPosts.map(p =>
+        `<span class="chip" draggable="true" data-post="${p.id}">${esc(p.title || p.hook)}</span>`).join("")}</div>`;
+    }
+    $("campCalendar").innerHTML = html;
+  }
+  $("campPosts").innerHTML = posts.map(p => `<div class="scene" data-post="${p.id}">
+    ${p.thumb_url ? `<img alt="" src="${esc(p.thumb_url)}">` : ""}
+    <div class="why"><b>${esc(p.date)} · Day ${p.day_number} · ${esc(p.status)}</b><br>${esc(p.pillar)} · ${esc(p.format)}</div>
+    <label>Title</label><input type="text" data-cf="title" value="${esc(p.title || "")}">
+    <label>Hook</label><input type="text" data-cf="hook" value="${esc(p.hook || "")}">
+    <label>Script</label><textarea data-cf="script">${esc(p.script || "")}</textarea>
+    <label>Caption</label><textarea data-cf="caption">${esc(p.caption || "")}</textarea>
+    <label>Date</label><input type="text" data-cf="date" value="${esc(p.date || "")}">
+    <label>Status</label><select data-cf="status">${STATUSES.map(s => `<option value="${s}"${s === p.status ? " selected" : ""}>${s}</option>`).join("")}</select>
+    <div class="actions" style="margin-top:8px">
+      <button type="button" class="ghost" data-cact="save">Save</button>
+      <button type="button" class="ghost" data-cact="regen">Regenerate</button>
+      <button type="button" class="ghost" data-cact="dup">Duplicate</button>
+      <button type="button" class="ghost" data-cact="ugc">Create UGC ad from this script</button>
+      <button type="button" class="ghost" data-cact="attach">Attach video</button>
+      <button type="button" class="ghost" data-cact="posted">Mark as posted</button>
+      <button type="button" class="ghost" data-cact="delete">Delete</button>
+    </div>
+  </div>`).join("") || '<small style="color:var(--muted)">No posts match this filter.</small>';
+}
+
+$("campList").addEventListener("click", e => {
+  const b = e.target.closest("[data-camp]");
+  if (b) openCampaign(b.dataset.camp).catch(err => { $("campErr").textContent = err.message; });
+});
+$("campCreate").onclick = async () => {
+  $("campErr").textContent = "";
+  try {
+    const brief = campBrief();
+    if (!brief.name) throw new Error("Give the campaign a name.");
+    campaign = await api("/api/campaigns", {method: "POST", body: JSON.stringify(brief)});
+    await loadCampaigns();
+  } catch (e) { $("campErr").textContent = e.message; }
+};
+$("campGenerate").onclick = async () => {
+  if (!campaign) return;
+  $("campGenerate").disabled = true;
+  try { campaign = await api(`/api/campaigns/${campaign.id}/generate`, {method: "POST"}); campView = "list"; await openCampaign(campaign.id); }
+  catch (e) { $("campErr").textContent = e.message; }
+  $("campGenerate").disabled = false;
+};
+$("campCalBtn").onclick = () => { campView = "calendar"; renderCampaign(); };
+$("campListBtn").onclick = () => { campView = "list"; renderCampaign(); };
+$("campStatusFilter").onchange = renderCampaign;
+$("campPillarFilter").onchange = renderCampaign;
+$("campArchive").onclick = async () => { if (!campaign) return; await api(`/api/campaigns/${campaign.id}`, {method: "PATCH", body: JSON.stringify({archived: true})}); campaign = null; $("campPlan").classList.add("hidden"); loadCampaigns(); };
+$("campDelete").onclick = async () => { if (!campaign || !confirm("Delete this campaign?")) return; await api(`/api/campaigns/${campaign.id}`, {method: "DELETE"}); campaign = null; $("campPlan").classList.add("hidden"); loadCampaigns(); };
+$("campPosts").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-cact]"); if (!btn || !campaign) return;
+  const card = btn.closest("[data-post]"); const id = card.dataset.post;
+  const val = f => card.querySelector(`[data-cf="${f}"]`).value;
+  try {
+    if (btn.dataset.cact === "save") campaign = await api(`/api/campaigns/${campaign.id}/posts/${id}`, {method: "PATCH", body: JSON.stringify({title: val("title"), hook: val("hook"), script: val("script"), caption: val("caption"), date: val("date"), status: val("status")})});
+    else if (btn.dataset.cact === "regen") campaign = await api(`/api/campaigns/${campaign.id}/posts/${id}/regenerate`, {method: "POST"});
+    else if (btn.dataset.cact === "dup") campaign = await api(`/api/campaigns/${campaign.id}/posts/${id}/duplicate`, {method: "POST"});
+    else if (btn.dataset.cact === "delete") { if (!confirm("Delete this post?")) return; campaign = await api(`/api/campaigns/${campaign.id}/posts/${id}`, {method: "DELETE"}); }
+    else if (btn.dataset.cact === "posted") campaign = await api(`/api/campaigns/${campaign.id}/posts/${id}`, {method: "PATCH", body: JSON.stringify({status: "posted"})});
+    else if (btn.dataset.cact === "attach") {
+      const saved = await api("/api/saved");
+      const pick = (saved.videos || [])[0];
+      if (!pick) { location.hash = "#/upload"; return; }
+      const chosen = prompt("Saved video id to attach. Leave blank to open Upload Raw Video.", pick.id);
+      if (chosen === null) return;
+      if (!chosen) { location.hash = "#/upload"; return; }
+      campaign = await api(`/api/campaigns/${campaign.id}/posts/${id}/attach`, {method: "POST", body: JSON.stringify({saved_id: chosen.trim()})});
+    } else if (btn.dataset.cact === "ugc") {
+      const res = await api(`/api/campaigns/${campaign.id}/posts/${id}/ugc`, {method: "POST"});
+      sessionStorage.setItem("ugcOpen", res.ugc.id);
+      location.hash = "#/ugc";
+      return;
+    }
+    await openCampaign(campaign.id);
+  } catch (err) { $("campErr").textContent = err.message; }
+});
+let dragPost = "";
+$("campCalendar").addEventListener("dragstart", e => { const chip = e.target.closest("[data-post]"); if (chip) dragPost = chip.dataset.post; });
+$("campCalendar").addEventListener("dragover", e => { if (e.target.closest("[data-date]")) e.preventDefault(); });
+$("campCalendar").addEventListener("drop", async e => {
+  const day = e.target.closest("[data-date]"); if (!day || !dragPost || !campaign) return;
+  e.preventDefault();
+  try {
+    campaign = await api(`/api/campaigns/${campaign.id}/posts/${dragPost}`, {method: "PATCH", body: JSON.stringify({date: day.dataset.date})});
+    renderCampaign();
+  } catch (err) { $("campErr").textContent = err.message; }
+});
+$("campCalendar").addEventListener("click", e => {
+  const chip = e.target.closest("[data-post]"); if (!chip) return;
+  campView = "list"; renderCampaign();
+  const card = document.querySelector(`#campPosts [data-post="${chip.dataset.post}"]`);
+  if (card) card.scrollIntoView({behavior: "smooth", block: "center"});
+});
 
 route();
 loadHealth().catch(() => {});
