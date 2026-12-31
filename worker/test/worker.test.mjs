@@ -60,7 +60,12 @@ async function originFn(req) {
   return fetch(`http://127.0.0.1:${PORT}${u.pathname}${u.search}`, init);
 }
 const indexHtml = readFileSync(join(root, "static", "index.html"));
-const assetsFn = async () => new Response(indexHtml, { headers: { "Content-Type": "text/html" } });
+const editHtml = readFileSync(join(root, "static", "edit.html"));
+const assetsFn = async (req) => {
+  const p = new URL(req.url).pathname;
+  const body = p.endsWith("edit.html") ? editHtml : indexHtml;
+  return new Response(body, { headers: { "Content-Type": "text/html" } });
+};
 
 function makeWorker(bindings = SECRETS) {
   return new Miniflare({
@@ -109,6 +114,8 @@ const auth = { Cookie: cookie };
 
 r = await req("/", { headers: auth });
 check(r.status === 200 && (await r.text()).includes("ReelForge"), "signed-in user gets the website");
+r = await req("/edit/aaaaaaaaaaaa/bbbbbbbbbbbb", { headers: auth });
+check(r.status === 200 && (await r.text()).includes("Edit Studio"), "Edit Studio route is served through the gateway");
 r = await req("/api/health", { headers: auth });
 const health = await r.json();
 check(r.status === 200 && health.ffmpeg === true && health.password_protected === true, "API call reaches the backend with the origin secret");

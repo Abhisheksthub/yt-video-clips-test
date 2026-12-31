@@ -75,13 +75,28 @@ def _esc(text: str) -> str:
     return text.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
+CAPTION_STYLES = {
+    "hormozi": {"upper": True, "outline": 7, "box": False, "size_boost": 0},
+    "mrbeast": {"upper": True, "outline": 10, "box": False, "size_boost": 6},
+    "minimal": {"upper": False, "outline": 3, "box": False, "size_boost": -12},
+    "karaoke_box": {"upper": True, "outline": 0, "box": True, "size_boost": 0},
+}
+
+
 def build_ass(words: list[dict], hook: str, clip_start: float, duration: float, *,
               captions: bool = True, caption_color: str = "#FFD600", caption_size: int = 80,
-              caption_margin_v: int = 430, hook_overlay: bool = True) -> str:
+              caption_margin_v: int = 430, hook_overlay: bool = True,
+              caption_style: str = "hormozi", emphasis: list[str] | None = None,
+              emojis: dict | None = None, cta_text: str = "") -> str:
     font = settings.caption_font
     highlight = hex_to_ass(caption_color)
-    size = int(max(40, min(140, caption_size or 80)))
+    style = CAPTION_STYLES.get(caption_style) or CAPTION_STYLES["hormozi"]
+    size = int(max(40, min(140, (caption_size or 80) + style["size_boost"])))
     margin_v = int(max(120, min(900, caption_margin_v or 430)))
+    border = 3 if style["box"] else 1
+    outline = style["outline"]
+    emph = {re.sub(r"[^\w']", "", w).lower() for w in (emphasis or [])}
+    emoji_map = {k.lower(): v for k, v in (emojis or {}).items()}
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -91,8 +106,9 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,{font},{size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,2,70,70,{margin_v},1
+Style: Cap,{font},{size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,{border},{outline},2,2,70,70,{margin_v},1
 Style: Hook,{font},70,&H00000000,&H000000FF,{highlight[:-1]},&H00000000,-1,0,0,0,100,100,0,0,3,22,0,8,70,70,250,1
+Style: Cta,{font},54,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,0,2,70,70,220,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -130,12 +146,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
             parts = []
             for j, x in enumerate(chunk):
-                label = _esc(x["word"].strip(",.;:")).upper()
+                raw = x["word"].strip(",.;:")
+                label = _esc(raw).upper() if style["upper"] else _esc(raw)
+                key = re.sub(r"[^\w']", "", raw).lower()
+                if emoji_map.get(key):
+                    label = f"{label} {emoji_map[key]}"
+                pop = 124 if key in emph else 112
                 if j == i:
-                    parts.append(f"{{\\1c{highlight}\\fscx82\\fscy82\\t(0,90,\\fscx112\\fscy112)}}{label}{{\\r}}")
+                    parts.append(f"{{\\1c{highlight}\\fscx82\\fscy82\\t(0,90,\\fscx{pop}\\fscy{pop})}}{label}{{\\r}}")
                 else:
                     parts.append(label)
             events.append(f"Dialogue: 0,{_ts(t0)},{_ts(t1)},Cap,,0,0,0,,{' '.join(parts)}")
+    if cta_text.strip() and duration > 1.2:
+        events.append(
+            f"Dialogue: 2,{_ts(max(0.0, duration - 1.6))},{_ts(duration)},Cta,,0,0,0,,{_esc(cta_text.strip())}"
+        )
     return head + "\n".join(events) + "\n"
 
 
@@ -297,7 +322,8 @@ def resolve_music(choice: str, seed: str = "") -> Path | None:
 
 
 def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict], hook: str,
-                mode: str = "smart", edit: editor.EditOptions | None = None, music_path: Path | None = None) -> dict:
+                mode: str = "smart", edit: editor.EditOptions | None = None, music_path: Path | None = None,
+                studio: dict | None = None) -> dict:
     """Render one Reel. Returns {"duration": seconds, "shots": n, "cuts": removed seconds}."""
     out.parent.mkdir(parents=True, exist_ok=True)
     info = probe(src)
@@ -323,9 +349,15 @@ def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict
 
     # Per-clip file name so parallel/rerenders don't collide.
     ass_name = f"{out.stem}.ass"
+    studio = studio or {}
+    emphasis = [e.get("word", "") for e in studio.get("events") or [] if e.get("type") == "emphasis"]
+    emojis = {e.get("word", ""): e.get("emoji", "") for e in studio.get("events") or [] if e.get("type") == "emoji"}
+    cta = studio.get("cta_text") if studio.get("cta") else ""
     (out.parent / ass_name).write_text(
         build_ass(cap_words, overlay_hook, 0.0, total, captions=captions, caption_color=caption_color,
-                  caption_size=caption_size, caption_margin_v=caption_margin_v, hook_overlay=hook_overlay),
+                  caption_size=caption_size, caption_margin_v=caption_margin_v, hook_overlay=hook_overlay,
+                  caption_style=studio.get("caption_style") or "hormozi", emphasis=emphasis,
+                  emojis=emojis, cta_text=cta or ""),
         encoding="utf-8",
     )
     graph = build_graph(mode, info, cx, shots, start, ass_name, total, progress, music_path is not None, music_volume)
@@ -347,6 +379,8 @@ def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed: {proc.stderr[-600:]}")
     (out.parent / tmp_name).replace(out)
+    if studio:
+        apply_studio_polish(out, studio, total)
 
     thumb = out.with_suffix(".jpg")
     subprocess.run(
@@ -354,3 +388,137 @@ def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict
         capture_output=True,
     )
     return {"duration": round(total, 2), "shots": len(shots), "cuts": round((end - start) - total, 2)}
+
+
+GRADE_FILTERS = {
+    "warm": "eq=saturation=1.08:gamma=1.03,colorbalance=rs=0.08:bs=-0.05",
+    "cinematic": "eq=contrast=1.08:saturation=0.92,colorbalance=rs=0.05:bs=0.08",
+    "bw": "hue=s=0",
+    "vibrant": "eq=saturation=1.28:contrast=1.06",
+    "none": "",
+}
+
+
+def studio_video_filters(plan: dict) -> str:
+    """Return a comma-joined video filter chain for colour, grain, vignette, and hook zoom."""
+    parts = []
+    grade = GRADE_FILTERS.get(plan.get("grade") or "none") or ""
+    if grade:
+        parts.append(grade)
+    if plan.get("vignette"):
+        parts.append("vignette=PI/5")
+    if plan.get("grain"):
+        parts.append("noise=alls=5:allf=t")
+    if plan.get("hook_zoom") or plan.get("ken_burns"):
+        # Gentle push-in over the opening second, then settle. zoompan keeps 1080x1920.
+        parts.append("zoompan=z='if(lte(on,30),1.08-0.08*on/30,1)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps=30")
+    if plan.get("shake"):
+        parts.append("crop=1060:1884:10+4*sin(n/3):18+3*cos(n/4),scale=1080:1920")
+    transition = plan.get("transition") or "cut"
+    if transition == "flash":
+        parts.append("fade=t=in:st=0:d=0.12:color=white")
+    elif transition == "glitch":
+        parts.append("noise=alls=18:allf=t:enable='lt(t,0.18)'")
+    elif transition == "whip":
+        parts.append("tmix=frames=3:weights='1 1 1':enable='lt(t,0.2)'")
+    return ",".join(parts)
+
+
+def apply_studio_polish(path: Path, plan: dict, duration: float) -> None:
+    """Second pass: grade, B-roll, logo, SFX. Failures leave the base render untouched."""
+    from . import studio as studio_mod
+
+    vf = studio_video_filters(plan)
+    inputs = ["-i", str(path)]
+    filters = []
+    last_v = "0:v"
+    if vf:
+        filters.append(f"[0:v]{vf}[vb]")
+        last_v = "vb"
+
+    broll_items = []
+    next_idx = 1
+    for item in plan.get("broll") or []:
+        src = Path(item.get("file") or "")
+        if src.is_file():
+            inputs += ["-i", str(src)]
+            broll_items.append((next_idx, item, src))
+            next_idx += 1
+
+    for idx, item, src in broll_items:
+        at = max(0.0, float(item.get("at") or 0))
+        dur = max(0.4, float(item.get("duration") or 1.5))
+        mode = item.get("mode") or "full"
+        filters.append(
+            f"[{idx}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[br{idx}]"
+            if mode != "pip" else
+            f"[{idx}:v]scale=420:-2,setsar=1[br{idx}]"
+        )
+        overlay = f"overlay=0:0:enable='between(t,{at:.2f},{at + dur:.2f})'" if mode != "pip" else \
+            f"overlay=W-w-48:180:enable='between(t,{at:.2f},{at + dur:.2f})'"
+        filters.append(f"[{last_v}][br{idx}]{overlay}[v{idx}]")
+        last_v = f"v{idx}"
+
+    logo = Path(plan.get("logo") or "")
+    if logo.is_file():
+        inputs += ["-i", str(logo)]
+        logo_idx = next_idx
+        next_idx += 1
+        filters.append(f"[{logo_idx}:v]scale=160:-1[logo]")
+        filters.append(f"[{last_v}][logo]overlay=W-w-36:36[vlogo]")
+        last_v = "vlogo"
+
+    sfx_events = []
+    if plan.get("sfx"):
+        for ev in plan.get("events") or []:
+            name = ev.get("sfx")
+            sp = studio_mod.sfx_path(name) if name else None
+            if sp:
+                sfx_events.append((float(ev.get("t") or 0), sp))
+
+    info = probe(path)
+    cmd = ["ffmpeg", "-y", *inputs]
+    audio_maps = []
+    if info.get("has_audio"):
+        audio_maps.append("[0:a]")
+    for j, (at, sp) in enumerate(sfx_events[:8]):
+        cmd += ["-i", str(sp)]
+        idx = next_idx
+        next_idx += 1
+        delay_ms = int(max(0.0, at) * 1000)
+        filters.append(f"[{idx}:a]volume=0.55,adelay={delay_ms}|{delay_ms}[sfx{j}]")
+        audio_maps.append(f"[sfx{j}]")
+
+    if not filters and not sfx_events:
+        return
+
+    if filters:
+        # Ensure a named video output.
+        if last_v == "0:v":
+            filters.append("[0:v]null[vout]")
+            last_v = "vout"
+        elif not last_v.startswith("v") and last_v != "vb":
+            pass
+    else:
+        filters.append("[0:v]null[vout]")
+        last_v = "vout"
+
+    if len(audio_maps) > 1:
+        filters.append("".join(audio_maps) + f"amix=inputs={len(audio_maps)}:duration=first:normalize=0[aout]")
+        amap = "[aout]"
+    elif audio_maps:
+        amap = "0:a"
+    else:
+        amap = None
+
+    tmp = path.with_name(path.stem + ".studio.mp4")
+    cmd += ["-filter_complex", ";".join(filters), "-map", f"[{last_v}]"]
+    if amap:
+        cmd += ["-map", amap]
+    cmd += ["-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(tmp)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        return
+    tmp.replace(path)

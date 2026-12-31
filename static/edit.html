@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReelForge · Edit Studio</title>
+<style>
+:root{--bg:#0a0a0f;--panel:#13131b;--panel2:#1a1a25;--line:#2a2a3a;--text:#f3f3f8;--muted:#9696ad;
+--accent:#ff5c8a;--accent2:#ffb347;--ok:#35d49a;--bad:#ff6b6b;--radius:16px}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 500px at 80% -10%,#2a1230 0,transparent 60%),var(--bg);color:var(--text);
+font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:22px 16px 70px}
+header{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+a{color:var(--accent2)}
+.logo{font-weight:800;font-size:22px}
+.logo span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.layout{display:grid;gap:16px;grid-template-columns:minmax(240px,340px) 1fr}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+video{width:100%;aspect-ratio:9/16;background:#000;border-radius:12px}
+label{display:block;font-size:12.5px;color:var(--muted);margin:8px 0 4px}
+input,select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 10px;font:inherit}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:10px 14px;font-weight:600;color:#12060a;
+background:linear-gradient(90deg,var(--accent),var(--accent2))}
+button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.45}
+.presets,.actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.section{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.section h2{margin:0 0 6px;font-size:15px}
+.row{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.check{display:flex;gap:8px;align-items:center;margin:6px 0;font-size:13.5px}
+.check input{width:auto;margin:0;accent-color:var(--accent)}
+.timeline{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto}
+.event{display:grid;grid-template-columns:70px 1fr 90px;gap:6px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px}
+.err{color:var(--bad);white-space:pre-wrap}
+.msg{color:var(--muted);font-size:13px}
+@media (max-width:800px){.layout{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Reel<span>Forge</span> · Edit Studio</div>
+    <a href="/">Back to clips</a>
+  </header>
+  <div class="layout">
+    <div class="card">
+      <video id="player" controls playsinline></video>
+      <div class="actions">
+        <button class="ghost" id="showPrev" type="button">Previous render</button>
+        <button class="ghost" id="showCurr" type="button">Current render</button>
+      </div>
+      <a id="download" href="#">Download MP4</a>
+      <p class="msg" id="status"></p>
+      <div class="err" id="err"></div>
+    </div>
+    <div class="card">
+      <div class="actions">
+        <button id="auto" type="button">Automatic Edit</button>
+        <button id="save" class="ghost" type="button">Save plan</button>
+        <button id="render" type="button">Re-render</button>
+      </div>
+      <div class="presets" id="presets"></div>
+
+      <div class="section"><h2>Zoom & Motion</h2>
+        <div class="row">
+          <div><label>Zoom mode</label><select id="zoom_mode"><option value="punch">Punch-in</option><option value="kenburns">Ken Burns</option><option value="off">Off</option></select></div>
+        </div>
+        <label class="check"><input type="checkbox" id="ken_burns"> Slow Ken Burns</label>
+        <label class="check"><input type="checkbox" id="emphasis_zoom"> Zoom on emphasis words</label>
+        <label class="check"><input type="checkbox" id="shake"> Shake / impact zoom</label>
+        <label class="check"><input type="checkbox" id="hook_zoom"> First-second hook zoom</label>
+      </div>
+
+      <div class="section"><h2>B-roll</h2>
+        <p class="msg">Upload a clip or image, or let Automatic Edit suggest keywords. Pexels is used only when a key is set.</p>
+        <div class="row">
+          <div><label>At (s)</label><input type="number" id="broll_at" value="2" min="0" step="0.1"></div>
+          <div><label>Duration (s)</label><input type="number" id="broll_dur" value="1.5" min="0.4" step="0.1"></div>
+          <div><label>Layout</label><select id="broll_mode"><option value="full">Full frame</option><option value="pip">Picture in picture</option></select></div>
+        </div>
+        <input type="file" id="broll_file" accept=".mp4,.mov,.webm,.jpg,.jpeg,.png,.webp">
+        <div class="timeline" id="brollList"></div>
+      </div>
+
+      <div class="section"><h2>Transitions</h2>
+        <select id="transition"><option value="cut">Hard cut</option><option value="crossfade">Crossfade</option><option value="whip">Whip / zoom</option><option value="flash">White flash</option><option value="glitch">Glitch</option></select>
+      </div>
+
+      <div class="section"><h2>Music</h2>
+        <div class="row">
+          <div><label>Mood</label><select id="mood"><option value="">None</option><option value="suspense">Suspense / tension</option><option value="emotional">Emotional</option><option value="motivational">Motivational / epic</option><option value="chill">Chill</option><option value="upbeat">Upbeat</option><option value="dramatic">Dramatic</option></select></div>
+          <div><label>Volume</label><input type="number" id="music_volume" min="0" max="1" step="0.05" value="0.22"></div>
+        </div>
+      </div>
+
+      <div class="section"><h2>Sound Effects</h2>
+        <label class="check"><input type="checkbox" id="sfx"> Auto-place sound effects</label>
+        <div class="actions" id="sfxPreview"></div>
+      </div>
+
+      <div class="section"><h2>Captions</h2>
+        <div class="row">
+          <div><label>Style</label><select id="caption_style"><option value="hormozi">Hormozi bold yellow</option><option value="mrbeast">MrBeast outlined</option><option value="minimal">Minimal clean</option><option value="karaoke_box">Karaoke box</option></select></div>
+          <div><label>Highlight</label><input type="color" id="caption_color" value="#ffd600"></div>
+          <div><label>Size</label><input type="number" id="caption_size" value="80" min="40" max="140"></div>
+          <div><label>Height</label><input type="number" id="caption_margin_v" value="430" min="120" max="900"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="emojis"> Auto emojis on keywords</label>
+      </div>
+
+      <div class="section"><h2>Hook & Text</h2>
+        <label>Hook text</label><input type="text" id="hook_text" maxlength="120">
+        <label>Hook style</label><select id="hook_style"><option value="card">Title card</option><option value="plain">Plain</option></select>
+      </div>
+
+      <div class="section"><h2>Color & Filters</h2>
+        <select id="grade"><option value="none">None</option><option value="warm">Warm</option><option value="cinematic">Cinematic teal-orange</option><option value="bw">Black & white</option><option value="vibrant">Vibrant</option></select>
+        <label class="check"><input type="checkbox" id="grain"> Film grain</label>
+        <label class="check"><input type="checkbox" id="vignette"> Vignette</label>
+      </div>
+
+      <div class="section"><h2>Pacing</h2>
+        <select id="pacing"><option value="fast">Fast</option><option value="normal">Normal</option><option value="relaxed">Relaxed</option></select>
+        <label class="check"><input type="checkbox" id="progress_bar"> Progress bar</label>
+      </div>
+
+      <div class="section"><h2>Branding / CTA</h2>
+        <label class="check"><input type="checkbox" id="cta"> CTA end card</label>
+        <input type="text" id="cta_text" value="Follow for more" maxlength="40">
+        <label>Logo / watermark</label>
+        <input type="file" id="logo_file" accept=".png,.jpg,.jpeg,.webp">
+      </div>
+
+      <div class="section"><h2>Edit plan</h2>
+        <div class="timeline" id="events"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const parts = location.pathname.split("/").filter(Boolean);
+const jobId = parts[1], clipId = parts[2];
+const $ = id => document.getElementById(id);
+let plan = {}, presets = {};
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (!(opts.body instanceof FormData) && !headers["Content-Type"] && opts.body) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, {...opts, headers});
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(data.detail || ("Request failed (" + r.status + ")"));
+  return data;
+}
+
+function fill(p) {
+  plan = p;
+  ["zoom_mode","transition","mood","caption_style","hook_text","hook_style","grade","pacing","cta_text","caption_size","caption_margin_v","music_volume"].forEach(k => {
+    if ($(k) && p[k] != null) $(k).value = p[k];
+  });
+  $("caption_color").value = p.caption_color || "#ffd600";
+  ["ken_burns","emphasis_zoom","shake","hook_zoom","sfx","emojis","grain","vignette","progress_bar","cta"].forEach(k => {
+    $(k).checked = !!p[k];
+  });
+  $("events").innerHTML = (p.events || []).map((e, i) =>
+    `<div class="event"><input data-ev="${i}" data-k="t" value="${e.t ?? 0}"><span>${e.type || ""} ${e.word || e.sfx || ""}</span><button class="ghost" data-del="${i}" type="button">Remove</button></div>`
+  ).join("") || "<p class='msg'>No planned moments yet. Run Automatic Edit.</p>";
+  $("brollList").innerHTML = (p.broll || []).map(b =>
+    `<div class="event"><span>${b.at}s</span><span>${b.keyword || b.source || "upload"} · ${b.mode || "full"}</span><span>${b.file ? "ready" : "keyword"}</span></div>`
+  ).join("");
+}
+
+function readPlan() {
+  const next = Object.assign({}, plan);
+  ["zoom_mode","transition","mood","caption_style","hook_text","hook_style","grade","pacing","cta_text"].forEach(k => next[k] = $(k).value);
+  next.caption_color = $("caption_color").value;
+  next.caption_size = +$("caption_size").value;
+  next.caption_margin_v = +$("caption_margin_v").value;
+  next.music_volume = +$("music_volume").value;
+  ["ken_burns","emphasis_zoom","shake","hook_zoom","sfx","emojis","grain","vignette","progress_bar","cta"].forEach(k => next[k] = $(k).checked);
+  next.events = (plan.events || []).map((e, i) => {
+    const inp = document.querySelector(`[data-ev="${i}"]`);
+    return Object.assign({}, e, {t: inp ? +inp.value : e.t});
+  });
+  return next;
+}
+
+async function load() {
+  $("err").textContent = "";
+  const data = await api(`/api/jobs/${jobId}/clips/${clipId}/plan`);
+  presets = data.presets || {};
+  $("presets").innerHTML = Object.entries(presets).map(([k, label]) => `<button class="ghost" data-preset="${k}" type="button">${label}</button>`).join("");
+  fill(data.plan);
+  $("player").src = `/media/${jobId}/${clipId}.mp4`;
+  $("download").href = `/media/${jobId}/${clipId}.mp4`;
+  $("showPrev").disabled = !data.has_previous;
+  $("sfxPreview").innerHTML = (data.sfx || []).map(n => `<button class="ghost" data-sfx="${n}" type="button">${n}</button>`).join("");
+  $("status").textContent = data.clip.status === "rendering" ? "Rendering…" : "Ready to edit";
+}
+
+$("presets").onclick = e => {
+  const b = e.target.closest("[data-preset]");
+  if (!b) return;
+  $("auto").dataset.preset = b.dataset.preset;
+  autoEdit(b.dataset.preset);
+};
+async function autoEdit(preset) {
+  $("status").textContent = "Building edit plan…";
+  try {
+    const data = await api(`/api/jobs/${jobId}/clips/${clipId}/auto-edit?preset=${encodeURIComponent(preset || "viral")}`, {method: "POST"});
+    fill(data.plan);
+    $("status").textContent = "Plan ready. Tweak it, then re-render.";
+  } catch (e) { $("err").textContent = e.message; }
+}
+$("auto").onclick = () => autoEdit($("auto").dataset.preset || plan.preset || "viral");
+$("save").onclick = async () => {
+  try {
+    const data = await api(`/api/jobs/${jobId}/clips/${clipId}/plan`, {method: "PUT", body: JSON.stringify({plan: readPlan()})});
+    fill(data.plan);
+    $("status").textContent = "Plan saved.";
+  } catch (e) { $("err").textContent = e.message; }
+};
+$("render").onclick = async () => {
+  $("render").disabled = true;
+  try {
+    await api(`/api/jobs/${jobId}/clips/${clipId}/plan`, {method: "PUT", body: JSON.stringify({plan: readPlan()})});
+    await api(`/api/jobs/${jobId}/clips/${clipId}/studio-render`, {method: "POST"});
+    $("status").textContent = "Rendering…";
+    const timer = setInterval(async () => {
+      const job = await api("/api/jobs/" + jobId);
+      const clip = (job.clips || []).find(c => c.id === clipId);
+      if (!clip || clip.status === "rendering") return;
+      clearInterval(timer);
+      $("render").disabled = false;
+      if (clip.status === "error") $("err").textContent = clip.error || "Render failed";
+      else {
+        $("player").src = `/media/${jobId}/${clipId}.mp4?t=` + Date.now();
+        $("status").textContent = "Render finished.";
+        $("showPrev").disabled = false;
+      }
+    }, 1500);
+  } catch (e) { $("err").textContent = e.message; $("render").disabled = false; }
+};
+$("showPrev").onclick = () => { $("player").src = `/api/jobs/${jobId}/clips/${clipId}/previous.mp4`; };
+$("showCurr").onclick = () => { $("player").src = `/media/${jobId}/${clipId}.mp4?t=` + Date.now(); };
+$("events").onclick = e => {
+  const b = e.target.closest("[data-del]");
+  if (!b) return;
+  plan.events.splice(+b.dataset.del, 1);
+  fill(plan);
+};
+$("sfxPreview").onclick = e => {
+  const b = e.target.closest("[data-sfx]");
+  if (b) new Audio("/api/sfx/" + b.dataset.sfx).play().catch(() => {});
+};
+$("broll_file").onchange = async () => {
+  const file = $("broll_file").files[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  form.append("at", $("broll_at").value);
+  form.append("duration", $("broll_dur").value);
+  form.append("mode", $("broll_mode").value);
+  try {
+    const data = await api(`/api/jobs/${jobId}/clips/${clipId}/broll`, {method: "POST", body: form});
+    fill(data.plan);
+  } catch (e) { $("err").textContent = e.message; }
+};
+$("logo_file").onchange = async () => {
+  const file = $("logo_file").files[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const data = await api(`/api/jobs/${jobId}/clips/${clipId}/logo`, {method: "POST", body: form});
+    fill(data.plan);
+    $("status").textContent = "Logo saved. Re-render to apply it.";
+  } catch (e) { $("err").textContent = e.message; }
+};
+load().catch(e => { $("err").textContent = e.message; });
+</script>
+</body>
+</html>

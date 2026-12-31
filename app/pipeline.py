@@ -6,7 +6,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import clipper, downloader, editor, instagram, jobs, render, style, transcribe, trends, upload
+from . import broll, clipper, downloader, editor, instagram, jobs, render, studio, style, transcribe, trends, upload
 from .config import settings
 
 logger = logging.getLogger("reelforge")
@@ -161,7 +161,36 @@ def _run(job_id: str, source_path: str | None) -> None:
             publish_clip(job_id, best["id"])
 
 
-def render_one(job_id: str, clip_id: str) -> None:
+def _resolve_broll(job_id: str, clip_id: str, plan: dict) -> dict:
+    """Fill missing B-roll files from Pexels when a key is set. Skip quietly otherwise."""
+    wd = jobs.job_dir(job_id)
+    folder = wd / "broll"
+    folder.mkdir(parents=True, exist_ok=True)
+    resolved = []
+    for i, item in enumerate(plan.get("broll") or []):
+        entry = dict(item)
+        path = Path(entry.get("file") or "")
+        if path.is_file():
+            resolved.append(entry)
+            continue
+        keyword = entry.get("keyword") or ""
+        hit = broll.search_pexels(keyword) if keyword else None
+        if not hit:
+            jobs.log(job_id, f"B-roll skipped for '{keyword or 'clip'}' (no upload and no Pexels result).")
+            continue
+        ext = ".mp4" if hit["kind"] == "video" else ".jpg"
+        dest = folder / f"{clip_id}_{i}{ext}"
+        saved = broll.download_asset(hit["url"], dest)
+        if saved:
+            entry["file"] = str(saved)
+            entry["source"] = "pexels"
+            resolved.append(entry)
+    plan = dict(plan)
+    plan["broll"] = resolved
+    return plan
+
+
+def render_one(job_id: str, clip_id: str, plan: dict | None = None, use_studio: bool = False) -> None:
     job = jobs.get_job(job_id)
     clip = next(c for c in job["clips"] if c["id"] == clip_id)
     wd = jobs.job_dir(job_id)
@@ -171,12 +200,23 @@ def render_one(job_id: str, clip_id: str) -> None:
         words = render.clip_words(transcript["segments"], clip["start"], clip["end"])
         src = Path(job["meta"]["source_file"])
         opts = {**job["options"], **(clip.get("edit_options") or {})}
+        studio_plan = plan
+        if studio_plan is None and use_studio:
+            studio_plan = studio.load_plan(wd, clip_id, clip.get("hook") or "")
+        if studio_plan:
+            studio_plan = _resolve_broll(job_id, clip_id, studio_plan)
+            opts = studio.edit_options_from_plan(studio_plan, opts)
         edit = editor.options_from_job(opts)
         music = render.resolve_music(edit.music, clip_id)
-        hook = clip.get("hook") or ""
-        res = render.render_clip(src, wd / "clips" / f"{clip_id}.mp4", clip["start"], clip["end"],
-                                 words, hook, opts.get("reframe", "smart"), edit, music)
+        hook = (studio_plan or {}).get("hook_text") or clip.get("hook") or ""
+        out = wd / "clips" / f"{clip_id}.mp4"
+        if out.exists():
+            prev = wd / "clips" / f"{clip_id}.prev.mp4"
+            out.replace(prev)
+        res = render.render_clip(src, out, clip["start"], clip["end"],
+                                 words, hook, opts.get("reframe", "smart"), edit, music, studio_plan)
         jobs.update_clip(job_id, clip_id, status="ready", video=True, duration=res["duration"],
+                         studio=bool(studio_plan),
                          edit={"shots": res["shots"], "cut_seconds": res["cuts"], "music": music.name if music else ""})
     except Exception as exc:
         logger.exception("Render failed for %s/%s", job_id, clip_id)

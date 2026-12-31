@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clipper, downloader, instagram, jobs, pipeline, render, style, trends, upload  # noqa: E402
+from app import clipper, downloader, instagram, jobs, pipeline, render, studio, style, trends, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -175,7 +175,8 @@ render.render_clip(silent, tmp / "edit_noaudio_m" / "clip.mp4", 5, 25, [w for w 
 check(render.probe(tmp / "edit_noaudio_m" / "clip.mp4")["has_audio"], "silent source + music gets the music track")
 bundled = Path(__file__).parent / "assets" / "music"
 bundled_tracks = sorted(p.name for p in bundled.glob("*.mp3"))
-check(bundled_tracks == ["chill-lofi.mp3", "cinematic-ambient.mp3", "deep-focus.mp3", "modern-tech.mp3", "upbeat-energy.mp3"],
+check(set(bundled_tracks) >= {"chill-lofi.mp3", "cinematic-ambient.mp3", "deep-focus.mp3", "modern-tech.mp3",
+                            "upbeat-energy.mp3", "suspense-tension.mp3", "dramatic-bed.mp3"},
       f"bundled music tracks present ({bundled_tracks})")
 settings.music_dir = bundled
 check(render.list_music() == bundled_tracks, "list_music sees the bundled tracks")
@@ -318,6 +319,33 @@ if _old is None:
 else:
     os.environ["YTDLP_COOKIES_FROM_BROWSER"] = _old
 
+# ---- Edit Studio (offline) ---------------------------------------------------
+check(studio.list_sfx() == ["ding", "impact", "pop", "riser", "shutter", "swoosh", "typing", "whoosh"],
+      "bundled sound effects listed")
+plan = studio.fallback_plan(segments, clips[0]["start"], clips[0]["end"], clips[0]["hook"], "viral")
+check(plan["source"] == "fallback" and plan["events"] and plan["caption_style"] == "hormozi",
+      "offline Automatic Edit builds a viral plan")
+check(any(e.get("type") == "emphasis" for e in plan["events"]), "fallback plan marks emphasis words")
+plan_dir = tmp / "planjob"
+plan_dir.mkdir()
+saved = studio.save_plan(plan_dir, "abc123abc123", plan)
+loaded = studio.load_plan(plan_dir, "abc123abc123")
+check(loaded["caption_style"] == saved["caption_style"] and loaded["events"], "edit plan save/load")
+for grade in ("warm", "cinematic", "bw", "vibrant", "none"):
+    vf = render.studio_video_filters({"grade": grade, "vignette": grade == "cinematic", "grain": False,
+                                      "hook_zoom": grade == "viral", "transition": "flash" if grade == "warm" else "cut"})
+    check(isinstance(vf, str), f"studio filter chain builds for grade={grade}")
+check("vignette" in render.studio_video_filters({"grade": "cinematic", "vignette": True}), "cinematic plan enables vignette")
+studio_plan = studio.apply_preset(plan, "suspense")
+studio_plan["broll"] = []
+studio_plan["sfx"] = True
+studio_plan["events"] = [{"t": 0.0, "type": "sfx", "sfx": "whoosh"}, {"t": 1.2, "type": "emphasis", "word": "secret", "sfx": "pop"}]
+studio_out = tmp / "studio" / "clip.mp4"
+render.render_clip(src, studio_out, e_start, e_end, ewords, "Studio hook", "fill", eo, None, studio_plan)
+info_s = render.probe(studio_out)
+check(studio_out.exists() and info_s["width"] == 1080 and info_s["height"] == 1920 and info_s["has_audio"],
+      "studio render with grade, SFX, captions, and hook produces a 9:16 reel")
+
 # ---- API + pipeline (download / transcribe stubbed) ---------------------------------------
 pipeline.downloader.download = lambda url, wd, prog=None: ({**meta, "source_file": str(src)}, src)
 pipeline.transcribe.transcribe = lambda *a, **k: transcript
@@ -390,6 +418,37 @@ with TestClient(app) as client:
     check(cl["status"] == "ready" and cl["hook"] == "A brand new hook", "re-render finished")
 
     check(client.post(f"/api/jobs/{job_id}/clips/{cid}/publish").status_code == 400, "publish blocked until Instagram configured")
+
+    page = client.get(f"/edit/{job_id}/{cid}")
+    check(page.status_code == 200 and "Edit Studio" in page.text and "Automatic Edit" in page.text, "Edit Studio page serves")
+    auto = client.post(f"/api/jobs/{job_id}/clips/{cid}/auto-edit?preset=podcast")
+    check(auto.status_code == 200 and auto.json()["plan"]["preset"] == "podcast", "auto-edit API returns a plan")
+    plan_body = auto.json()["plan"]
+    plan_body["cta_text"] = "Follow for more"
+    saved_plan = client.put(f"/api/jobs/{job_id}/clips/{cid}/plan", json={"plan": plan_body})
+    check(saved_plan.status_code == 200 and saved_plan.json()["plan"]["cta_text"] == "Follow for more", "edit plan save API")
+    check(client.get(f"/api/jobs/{job_id}/clips/{cid}/plan").json()["plan"]["preset"] == "podcast", "edit plan load API")
+    broll_img = tmp / "broll.jpg"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=orange:s=640x640", "-frames:v", "1", str(broll_img)],
+                   check=True, capture_output=True)
+    with open(broll_img, "rb") as fh:
+        up_b = client.post(f"/api/jobs/{job_id}/clips/{cid}/broll",
+                           files={"file": ("cutaway.jpg", fh, "image/jpeg")},
+                           data={"at": "1.0", "duration": "1.2", "mode": "pip", "keyword": "studio"})
+    check(up_b.status_code == 200 and up_b.json()["plan"]["broll"], "B-roll upload stored on the plan")
+    bad_b = client.post(f"/api/jobs/{job_id}/clips/{cid}/broll", files={"file": ("x.txt", b"nope", "text/plain")})
+    check(bad_b.status_code == 400, "B-roll upload rejects unsupported types")
+    rr_studio = client.post(f"/api/jobs/{job_id}/clips/{cid}/studio-render")
+    check(rr_studio.status_code == 200, "studio re-render accepted")
+    for _ in range(90):
+        cl = next(x for x in client.get(f"/api/jobs/{job_id}").json()["clips"] if x["id"] == cid)
+        if cl["status"] != "rendering":
+            break
+        time.sleep(1)
+    check(cl["status"] == "ready", f"studio re-render finished ({cl.get('error', '')})")
+    check(client.get(f"/media/{job_id}/{cid}.mp4").status_code == 200, "edited studio output is downloadable")
+    check(client.get(f"/api/jobs/{job_id}/clips/{cid}/previous.mp4").status_code == 200, "previous render kept for comparison")
+    check(client.get("/api/sfx").json()["sfx"] and client.get("/api/sfx/whoosh").status_code == 200, "SFX preview endpoints")
 
     # custom editing controls on re-render
     rr2 = client.post(f"/api/jobs/{job_id}/clips/{cid}/rerender", json={
