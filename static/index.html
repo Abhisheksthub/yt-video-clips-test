@@ -264,12 +264,12 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
 
       <section class="view" id="view-montage">
         <h1>Transition Reel</h1>
-        <p class="lead">Reference, then skill, then the clips that skill asks for, then the edit. The finished reel matches the reference length.</p>
+        <p class="lead">Drop all your clips and a song to build a reel. A reference is optional: with one, the edit follows that skill; without one, a vibe preset and the song beats set the cuts.</p>
         <p class="hint" id="montageEngine"></p>
         <div class="card">
           <h2>1 · Reference</h2>
           <label>Title</label><input type="text" id="montageTitle" maxlength="120" placeholder="Weekend montage">
-          <label style="margin-top:12px">Reference reel</label>
+          <label style="margin-top:12px">Reference reel (optional)</label>
           <input type="file" id="montageRefFile" accept="video/mp4,video/quicktime,video/webm,.mkv">
           <div class="row">
             <div><label for="montageRefUrl">Or a YouTube / Instagram URL</label><input type="text" id="montageRefUrl" placeholder="https://"></div>
@@ -296,17 +296,31 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
           <h2 style="margin-top:14px">Skills library</h2>
           <div class="hist" id="montageSkillLib"></div>
         </div>
-        <div class="card hidden" id="montageClipsCard">
-          <h2>3 · Upload clips in slot order</h2>
-          <input type="file" id="montageClips" accept="video/mp4,video/quicktime,video/webm,.mkv,.m4v" multiple>
+        <div class="card" id="montageClipsCard">
+          <h2>Clips and song</h2>
+          <div class="drop" id="montageDrop">
+            <strong>Drop all your clips here (select multiple)</strong>
+            <small>Videos or photos. You can drop many files at once.</small>
+          </div>
+          <input type="file" id="montageClips" accept="video/mp4,video/quicktime,video/webm,.mkv,.m4v,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple class="hidden">
+          <div class="actions" style="margin-top:10px">
+            <button type="button" class="ghost" id="montageAddMore">Add more clips</button>
+          </div>
+          <p class="hint" id="montageClipCount">0 clips</p>
+          <div id="montageUploadProgress"></div>
           <div id="montageClipList"></div>
           <div class="row">
-            <div><label for="montageSong">Song</label><select id="montageSong"><option value="">Reference audio</option></select></div>
-            <div><label>Or upload a different song</label><input type="file" id="montageSongFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg"></div>
+            <div><label for="montageSong">Song</label><select id="montageSong"><option value="">Reference audio or pick a track</option></select></div>
+            <div><label>Or upload a song</label><input type="file" id="montageSongFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg"></div>
+            <div><label for="montageVibe">Vibe, if there is no reference</label><select id="montageVibe"></select></div>
+            <div><label for="montageLen">Length, if there is no reference</label><select id="montageLen"><option value="0">Auto from song</option><option>10</option><option selected>15</option><option>30</option><option>60</option></select></div>
           </div>
           <p class="hint">Reusing the reference audio needs the rights to that song. A different song re-fits the cut map to its beats and keeps the reference length.</p>
           <label class="check"><input type="checkbox" id="montageSmooth" checked><span>Smooth slow motion<small>Optical-flow interpolation when the clip frame rate is low. Turn off for a faster render.</small></span></label>
-          <button type="button" id="montageArrange" style="margin-top:12px">Check clips and auto-arrange</button>
+          <div class="actions" style="margin-top:12px">
+            <button type="button" id="montageArrange">Check clips and auto-arrange</button>
+            <button type="button" class="ghost" id="montagePlan">Build edit from clips and song</button>
+          </div>
           <div id="montageArrangeNotes" class="hint"></div>
         </div>
         <div class="card hidden" id="montageTimelineCard">
@@ -1544,7 +1558,9 @@ let montageProject = null, montagePoll = null;
 function montageSettings() {
   return {
     title: $("montageTitle").value.trim() || "Transition reel",
-    aspect: $("montageAspect").value || "9:16"
+    aspect: $("montageAspect").value || "9:16",
+    vibe: $("montageVibe").value || "cinematic",
+    length: +($("montageLen") && $("montageLen").value || 15)
   };
 }
 async function ensureMontage() {
@@ -1582,7 +1598,11 @@ function renderMontage(project) {
   $("montageAspect").value = project.aspect || "9:16";
   const skill = project.skill || {};
   $("montageSkillCard").classList.toggle("hidden", !(skill.slots || []).length);
-  $("montageClipsCard").classList.toggle("hidden", !(skill.slots || []).length);
+  const slotsNeeded = (skill.slots || []).length;
+  const clipCount = (project.clips || []).length;
+  $("montageClipCount").textContent = slotsNeeded
+    ? `${clipCount} clip${clipCount === 1 ? "" : "s"} · skill needs ${slotsNeeded}`
+    : `${clipCount} clip${clipCount === 1 ? "" : "s"} · no skill yet, slots will follow the song`;
   $("montageSkillName").value = skill.name || project.title || "";
   $("montageSkillSummary").textContent = skill.summary || "";
   $("montageSkillView").textContent = (skill.slots || []).map(s =>
@@ -1590,8 +1610,8 @@ function renderMontage(project) {
   ).join("\n");
   $("montageShotList").innerHTML = (project.shot_list || []).map(line => `<li>${esc(line)}</li>`).join("");
   $("montageArrangeNotes").innerHTML = (project.arrange_notes || []).map(line => `<div>${esc(line)}</div>`).join("");
-  $("montageClipList").innerHTML = (project.clips || []).map((c, i) => `<div class="scene" data-mclip="${c.id}">
-    <div class="why"><b>${i + 1} · ${esc(c.name)}</b> · ${Number(c.duration || 0).toFixed(1)}s</div>
+  $("montageClipList").innerHTML = (project.clips || []).map((c, i) => `<div class="scene" draggable="true" data-mclip="${c.id}">
+    <div class="why"><b>${i + 1} · ${esc(c.name)}</b> · ${c.kind === "image" ? "photo" : Number(c.duration || 0).toFixed(1) + "s"} · drag to reorder</div>
     <img alt="" src="/api/montage/${project.id}/clips/${c.id}/thumb" style="max-height:120px">
     <div class="row">
       <div><label>Trim in</label><input type="number" data-mf="trim_in" step="0.1" value="${c.trim_in || 0}"></div>
@@ -1601,6 +1621,7 @@ function renderMontage(project) {
     <div class="actions" style="margin-top:8px">
       <button type="button" class="ghost" data-mact="up">Move up</button>
       <button type="button" class="ghost" data-mact="down">Move down</button>
+      <button type="button" class="ghost" data-mact="remove">Remove</button>
     </div>
   </div>`).join("");
   const summary = project.reference_style && project.reference_style.summary;
@@ -1652,7 +1673,9 @@ async function loadMontage() {
   const data = await api("/api/montage");
   $("montageEngine").textContent = data.melt ? "MLT melt is installed. Renders use the Shotcut engine." : "melt is not installed. Renders use FFmpeg. Install MLT with brew install mlt or sudo apt install melt.";
   const tracks = (health && health.music_tracks) || [];
-  $("montageSong").innerHTML = '<option value="">Upload a song</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  $("montageSong").innerHTML = '<option value="">Reference audio or pick a track</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  $("montageVibe").innerHTML = (data.styles || []).map(s => `<option value="${esc(s.id)}">${esc(s.label || s.id)}</option>`).join("");
+  if ([...$("montageVibe").options].some(o => o.value === "cinematic")) $("montageVibe").value = "cinematic";
   $("montageList").innerHTML = (data.projects || []).map(p => `<button type="button" data-montage="${p.id}"><span>${esc(p.title)}</span><small>${esc(p.status)} · ${p.clips} clips</small></button>`).join("") || '<small style="color:var(--muted)">No transition reels yet.</small>';
   loadSkillLib().catch(() => {});
   if (montageProject) await openMontage(montageProject.id);
@@ -1670,19 +1693,78 @@ async function saveMontageClips() {
   }));
   montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({clips})});
 }
+function uploadMontageFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/montage/" + montageProject.id + "/clips");
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (err) {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error(data.detail || "Clip upload failed"));
+    };
+    xhr.onerror = () => reject(new Error("Clip upload failed"));
+    const form = new FormData();
+    form.append("file", file);
+    xhr.send(form);
+  });
+}
+async function uploadMontageFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  $("montageErr").textContent = "";
+  await ensureMontage();
+  const progress = $("montageUploadProgress");
+  progress.innerHTML = files.map((f, i) => `<div class="hint" data-up="${i}">${esc(f.name)} · 0%</div>`).join("");
+  let next = 0;
+  async function worker() {
+    while (next < files.length) {
+      const i = next++;
+      const file = files[i];
+      const row = progress.querySelector(`[data-up="${i}"]`);
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          montageProject = await uploadMontageFile(file, p => { row.textContent = `${file.name} · ${Math.round(p * 100)}%`; });
+          row.textContent = `${file.name} · uploaded`;
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
+          row.textContent = `${file.name} · retry ${attempt}`;
+        }
+      }
+      if (lastErr) throw lastErr;
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  montageProject = await api("/api/montage/" + montageProject.id);
+  renderMontage(montageProject);
+}
+$("montageDrop").onclick = () => $("montageClips").click();
+$("montageAddMore").onclick = () => $("montageClips").click();
+$("montageDrop").ondragover = e => { e.preventDefault(); $("montageDrop").classList.add("over"); };
+$("montageDrop").ondragleave = () => $("montageDrop").classList.remove("over");
+$("montageDrop").ondrop = e => {
+  e.preventDefault();
+  $("montageDrop").classList.remove("over");
+  uploadMontageFiles(e.dataTransfer.files).catch(err => { $("montageErr").textContent = err.message; });
+};
 $("montageClips").onchange = async () => {
+  try {
+    await uploadMontageFiles($("montageClips").files);
+    $("montageClips").value = "";
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montagePlan").onclick = async () => {
   $("montageErr").textContent = "";
   try {
     await ensureMontage();
-    for (const file of $("montageClips").files) {
-      const form = new FormData(); form.append("file", file);
-      const res = await fetch("/api/montage/" + montageProject.id + "/clips", {method: "POST", body: form});
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Clip upload failed");
-      montageProject = data;
-    }
+    await saveMontageClips();
+    montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify(montageSettings())});
+    montageProject = await api("/api/montage/" + montageProject.id + "/plan", {method: "POST"});
     renderMontage(montageProject);
-    loadMontage();
   } catch (e) { $("montageErr").textContent = e.message; }
 };
 $("montageSong").onchange = async () => {
@@ -1731,9 +1813,33 @@ $("montageClipList").addEventListener("click", async e => {
   const card = btn.closest("[data-mclip]");
   const ids = (montageProject.clips || []).map(c => c.id);
   const i = ids.indexOf(card.dataset.mclip);
+  if (btn.dataset.mact === "remove") {
+    montageProject = await api("/api/montage/" + montageProject.id + "/clips/" + card.dataset.mclip, {method: "DELETE"});
+    renderMontage(montageProject);
+    return;
+  }
   const j = btn.dataset.mact === "up" ? i - 1 : i + 1;
   if (j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
+  const clips = ids.map(id => (montageProject.clips || []).find(c => c.id === id));
+  montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({clips})});
+  renderMontage(montageProject);
+});
+let montageDragId = "";
+$("montageClipList").addEventListener("dragstart", e => {
+  const card = e.target.closest("[data-mclip]");
+  montageDragId = card ? card.dataset.mclip : "";
+});
+$("montageClipList").addEventListener("dragover", e => { e.preventDefault(); });
+$("montageClipList").addEventListener("drop", async e => {
+  e.preventDefault();
+  const card = e.target.closest("[data-mclip]");
+  if (!card || !montageDragId || !montageProject) return;
+  const ids = (montageProject.clips || []).map(c => c.id);
+  const from = ids.indexOf(montageDragId);
+  const to = ids.indexOf(card.dataset.mclip);
+  if (from < 0 || to < 0 || from === to) return;
+  ids.splice(to, 0, ids.splice(from, 1)[0]);
   const clips = ids.map(id => (montageProject.clips || []).find(c => c.id === id));
   montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({clips})});
   renderMontage(montageProject);

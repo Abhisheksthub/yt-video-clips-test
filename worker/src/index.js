@@ -158,7 +158,7 @@ function capUploadBody(body, limit, state) {
 
 async function proxy(request, env, url) {
   const uploadState = { overflow: false };
-  const isUpload = url.pathname === "/api/jobs/upload";
+  const isUpload = url.pathname === "/api/jobs/upload" || /^\/api\/montage\/[0-9a-f]{12}\/(clips|song|reference)$/.test(url.pathname);
   const limit = uploadLimitBytes(env);
   if (isUpload) {
     const len = Number(request.headers.get("content-length") || 0);

@@ -160,14 +160,39 @@ def delete_project(project_id: str) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+STILL_SECONDS = 4.0
+
+
+def still_to_video(src: Path, dest: Path, seconds: float = STILL_SECONDS) -> None:
+    """Turn a photo into a short clip with a slow push-in."""
+    frames = max(1, int(round(seconds * 30)))
+    vf = (
+        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+        f"zoompan=z='min(zoom+0.0012,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+    )
+    montage_analyze._run([
+        "ffmpeg", "-y", "-loop", "1", "-i", str(src), "-vf", vf, "-t", f"{seconds:.2f}",
+        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(dest),
+    ])
+
+
 def add_clip(project_id: str, src: Path, name: str) -> dict:
     project = get(project_id)
     if not project:
         raise KeyError(project_id)
     clip_id = jobs.new_id()
-    dest = project_dir(project_id) / "clips" / f"{clip_id}{src.suffix.lower()}"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dest)
+    folder = project_dir(project_id) / "clips"
+    folder.mkdir(parents=True, exist_ok=True)
+    kind = "image" if src.suffix.lower() in IMAGE_EXTS else "video"
+    if kind == "image":
+        original = folder / f"{clip_id}{src.suffix.lower()}"
+        shutil.copy2(src, original)
+        dest = folder / f"{clip_id}.mp4"
+        still_to_video(original, dest)
+    else:
+        dest = folder / f"{clip_id}{src.suffix.lower()}"
+        shutil.copy2(src, dest)
     scored = montage_analyze.score_clip(dest)
     thumb = dest.with_suffix(".jpg")
     montage_analyze._run(["ffmpeg", "-y", "-ss", "0.2", "-i", str(dest), "-frames:v", "1", "-update", "1", "-q:v", "4", str(thumb)])
@@ -183,10 +208,30 @@ def add_clip(project_id: str, src: Path, name: str) -> dict:
         "features": montage_skill.clip_features(dest),
         "score": scored["score"],
         "best_in": scored["in"],
+        "kind": kind,
     }
-    clips = list(project.get("clips") or [])
-    clips.append(clip)
-    return update(project_id, clips=clips, status="draft", message="Clip added")
+    with _lock:
+        current = _read(project_id)
+        if not current:
+            raise KeyError(project_id)
+        clips = list(current.get("clips") or [])
+        clips.append(clip)
+        current["clips"] = clips
+        current["status"] = "draft"
+        current["message"] = "Clip added"
+        current["updated"] = time.time()
+        _write(current)
+        return copy.deepcopy(current)
+
+
+def remove_clip(project_id: str, clip_id: str) -> dict:
+    project = get(project_id)
+    if not project:
+        raise KeyError(project_id)
+    clips = [c for c in project.get("clips") or [] if c.get("id") != clip_id]
+    if len(clips) == len(project.get("clips") or []):
+        raise KeyError(clip_id)
+    return update(project_id, clips=clips, message="Clip removed")
 
 
 def save_clips(project_id: str, clips: list[dict]) -> dict:

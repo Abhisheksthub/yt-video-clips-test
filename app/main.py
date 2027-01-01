@@ -1086,13 +1086,28 @@ def delete_montage(project_id: str):
     return {"ok": True}
 
 
+@app.delete("/api/montage/{project_id}/clips/{clip_id}")
+def montage_clip_delete(project_id: str, clip_id: str):
+    _montage_or_404(project_id)
+    try:
+        return montage.remove_clip(project_id, clip_id)
+    except KeyError:
+        raise HTTPException(404, "Clip not found")
+
+
 @app.post("/api/montage/{project_id}/clips")
 async def montage_clip_upload(project_id: str, file: UploadFile = File(...)):
     _montage_or_404(project_id)
-    ext = upload.extension_of(file.filename or "")
-    dest = montage.project_dir(project_id) / "upload" / f"clip{ext}"
+    name = Path(file.filename or "clip").name
+    ext = Path(name).suffix.lower()
+    if ext not in upload.ALLOWED_EXTS | montage.IMAGE_EXTS:
+        raise HTTPException(400, "Upload a video or a jpg, png, or webp photo.")
+    dest = montage.project_dir(project_id) / "upload" / f"{jobs.new_id()}{ext}"
     await upload.stream_to_disk(file, dest, settings.max_upload_mb * 1024 * 1024)
-    return montage.add_clip(project_id, dest, Path(file.filename or "clip").name)
+    try:
+        return montage.add_clip(project_id, dest, name)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/montage/{project_id}/song")
@@ -1222,7 +1237,9 @@ def montage_analyze_route(project_id: str):
 def montage_plan(project_id: str):
     _montage_or_404(project_id)
     try:
-        if not (montage.get(project_id) or {}).get("beats"):
+        project = montage.get(project_id) or {}
+        has_reference = Path((project.get("reference") or {}).get("file") or "").is_file()
+        if has_reference and not (project.get("skill") or {}).get("slots"):
             montage.analyze(project_id)
         return montage.plan_timeline(project_id)
     except Exception as exc:

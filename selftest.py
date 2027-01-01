@@ -929,6 +929,39 @@ Script:
     again = smooth_source(low, tmp / "smooth-cache", True)
     check(again == cached, "interpolated slow-mo clip is reused from cache")
 
+    # Multi-clip uploader: append, reorder, remove, photos, and a no-reference edit.
+    plain = client.post("/api/montage", json={"title": "Clips and song"}).json()
+    plain_id = plain["id"]
+    uploaded_ids = []
+    for path in montage_clips[:2]:
+        with path.open("rb") as fh:
+            up = client.post(f"/api/montage/{plain_id}/clips", files={"file": (path.name, fh, "video/mp4")})
+        check(up.status_code == 200, f"no-reference clip upload {path.name}")
+        uploaded_ids = [c["id"] for c in up.json()["clips"]]
+    photo = tmp / "still.jpg"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=orange:s=480x640:d=1", "-frames:v", "1", "-update", "1", str(photo)],
+                   capture_output=True)
+    with photo.open("rb") as fh:
+        photo_up = client.post(f"/api/montage/{plain_id}/clips", files={"file": ("still.jpg", fh, "image/jpeg")})
+    photo_clip = photo_up.json()["clips"][-1]
+    check(photo_up.status_code == 200 and photo_clip.get("kind") == "image" and photo_clip.get("duration", 0) >= 3,
+          "photo upload becomes a timed still with motion")
+    check(len(photo_up.json()["clips"]) == 3, "additional clips append instead of replacing the set")
+    ordered = list(reversed(photo_up.json()["clips"]))
+    reordered = client.patch(f"/api/montage/{plain_id}", json={"clips": ordered}).json()
+    check([c["id"] for c in reordered["clips"]] == [c["id"] for c in ordered], "clip reorder persists")
+    removed = client.delete(f"/api/montage/{plain_id}/clips/{reordered['clips'][0]['id']}").json()
+    check(len(removed["clips"]) == 2 and all(c["id"] != reordered["clips"][0]["id"] for c in removed["clips"]),
+          "one clip can be removed")
+    with click.open("rb") as fh:
+        client.post(f"/api/montage/{plain_id}/song", files={"file": ("click.wav", fh, "audio/wav")})
+    client.patch(f"/api/montage/{plain_id}", json={"vibe": "vibrant-travel", "length": 10, "smooth_slowmo": False})
+    planned_plain = client.post(f"/api/montage/{plain_id}/plan")
+    check(planned_plain.status_code == 200 and planned_plain.json().get("timeline") and not (planned_plain.json().get("skill") or {}).get("slots"),
+          "clips and a song build an edit without a reference")
+    plain_render = montage_render.assemble(plain_id)
+    check(plain_render.get("status") == "ready", f"no-reference transition reel renders ({plain_render.get('error', '')})")
+
     # ---- Campaigns ----
     daily = campaigns.schedule_dates(campaigns.normalize({
         "name": "30-Day Trading Challenge", "duration": 30, "start": "2026-01-01", "frequency": "daily"}))
