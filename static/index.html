@@ -297,7 +297,8 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
           <h2>2 · Reel skill</h2>
           <p class="hint" id="montageSkillSummary"></p>
           <p class="hint" id="montageAnalysisNotice"></p>
-          <div id="montageCutTimeline" class="bar" style="height:18px;position:relative"></div>
+          <p class="hint">Reference cut markers</p>
+          <div id="montageCutTimeline" style="height:28px;position:relative;background:#1a1a25;border-radius:8px;margin:6px 0 10px"></div>
           <div class="row">
             <div><label for="montageSkillName">Skill name</label><input type="text" id="montageSkillName" maxlength="80"></div>
             <div><label>&nbsp;</label><button type="button" id="montageSaveSkill">Save skill</button></div>
@@ -1578,7 +1579,7 @@ function montageSettings() {
   return {
     title: $("montageTitle").value.trim() || "Transition reel",
     aspect: $("montageAspect").value || "9:16",
-    vibe: $("montageVibe").value || "cinematic",
+    vibe: $("montageVibe").value || "clean-luxury",
     length: +($("montageLen") && $("montageLen").value || 15)
   };
 }
@@ -1627,7 +1628,10 @@ function renderMontage(project) {
   $("montageProgressErr").textContent = prog.error || "";
   $("montageCancel").classList.toggle("hidden", !["rendering", "generating", "analyzing"].includes(project.status));
   const length = Number(skill.length || project.length || 1);
-  $("montageCutTimeline").innerHTML = (skill.slots || []).map(s => `<i title="Slot ${s.n}" style="position:absolute;left:${(Number(s.start) / length) * 100}%;top:0;width:2px;height:18px;background:#ffb347"></i>`).join("");
+  $("montageCutTimeline").innerHTML = (skill.slots || []).map(s => {
+    const conf = s.confidence == null ? "" : ` · confidence ${Number(s.confidence).toFixed(2)}`;
+    return `<i title="Slot ${s.n} · ${Number(s.start).toFixed(2)}s${conf}" style="position:absolute;left:${(Number(s.start) / length) * 100}%;top:0;width:3px;height:28px;background:#ffb347"></i><small style="position:absolute;left:calc(${(Number(s.start) / length) * 100}% + 4px);top:6px;color:#f3f3f8">${s.n}</small>`;
+  }).join("");
   $("montageSkillSlots").innerHTML = (skill.slots || []).map((s, i) => `<div class="scene">
     <div class="why"><b>Slot ${s.n}</b> · ${Number(s.start).toFixed(2)}s · ${esc(s.description || "")}</div>
     <label>Duration</label><input type="number" data-slot-dur="${i}" step="0.1" value="${s.duration}">
@@ -1712,7 +1716,7 @@ async function loadMontage() {
   const tracks = (health && health.music_tracks) || [];
   $("montageSong").innerHTML = '<option value="">Reference audio or pick a track</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
   $("montageVibe").innerHTML = (data.styles || []).map(s => `<option value="${esc(s.id)}">${esc(s.label || s.id)}</option>`).join("");
-  if ([...$("montageVibe").options].some(o => o.value === "cinematic")) $("montageVibe").value = "cinematic";
+  if ([...$("montageVibe").options].some(o => o.value === "clean-luxury")) $("montageVibe").value = "clean-luxury";
   $("montageList").innerHTML = (data.projects || []).map(p => `<button type="button" data-montage="${p.id}"><span>${esc(p.title)}</span><small>${esc(p.status)} · ${p.clips} clips</small></button>`).join("") || '<small style="color:var(--muted)">No transition reels yet.</small>';
   loadSkillLib().catch(() => {});
   if (montageProject) await openMontage(montageProject.id);

@@ -115,7 +115,7 @@ def create(title: str = "") -> dict:
         "status": "draft",
         "message": "",
         "error": "",
-        "vibe": "cinematic",
+        "vibe": "clean-luxury",
         "length": 15,
         "aspect": "9:16",
         "clips": [],
@@ -337,7 +337,7 @@ def plan_timeline(project_id: str) -> dict:
     work = project_dir(project_id) / "work"
     work.mkdir(parents=True, exist_ok=True)
     beats = montage_analyze.detect_beats(song, work)
-    style = style_by_id(project.get("vibe") or "cinematic")
+    style = style_by_id(project.get("vibe") or "clean-luxury")
     ref = project.get("reference_style") or {}
     song_dur = montage_analyze.probe_duration(song)
     length = int(project.get("length") or 0)
@@ -398,7 +398,7 @@ def plan_timeline(project_id: str) -> dict:
             if transition == "hard":
                 transition = transitions[i % len(transitions)]
         else:
-            transition = "flash" if on_drop else transitions[i % len(transitions)]
+            transition = "flash" if on_drop else "crossfade"
         timeline.append({
             "id": jobs.new_id(),
             "clip_id": clip["id"],
@@ -441,7 +441,11 @@ def analyze(project_id: str) -> dict:
         skill["slots"] = montage_skill.refit_slots(skill, beats.get("beats") or [], beats.get("drops") or [])
     notice = ""
     if not settings.gemini_api_key:
-        notice = "Analysis ran without a Gemini key, so shot notes are basic. Add GEMINI_API_KEY for shot descriptions."
+        notice = "Analysis ran without a Gemini key, so shot notes are basic. Add GEMINI_API_KEY for cut verification and shot descriptions."
+    elif style.get("cut_source") == "gemini":
+        notice = "Gemini verified the reference cuts and shot descriptions."
+    else:
+        notice = "Gemini was not confident about the cuts, so the local detector kept its boundaries."
     update(project_id, reference_style=style, beats=beats, skill=skill, skill_saved=False,
            shot_list=montage_skill.shot_list(skill), length=skill["length"],
            analysis_notice=notice, error="")

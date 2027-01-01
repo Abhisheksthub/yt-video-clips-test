@@ -3,7 +3,7 @@
   "label": "Moody dark",
   "pacing": {"beats_per_cut": 2, "min_shot": 0.5, "max_shot": 1.8, "drop_beats": 1},
   "transitions": ["fade", "flash", "crossfade"],
-  "grade": {"contrast": 1.22, "saturation": 0.78, "warmth": -0.04, "brightness": -0.04, "vignette": 0.5, "grain": 0.1, "bw": false},
+  "grade": {"contrast": 1.14, "saturation": 0.86, "warmth": -0.03, "brightness": -0.02, "vignette": 0.28, "grain": 0.04, "bw": false},
   "text": {"enabled": true, "intro": true, "outro": false, "style": "minimal"},
   "sfx": "whoosh",
   "speed_ramp": true,

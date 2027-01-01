@@ -462,8 +462,87 @@ def describe_shot(path: Path, start: float, duration: float) -> dict:
         "brightness": round(bright, 3),
         "color": color,
         "edges": round(edges, 3),
-                "description": f"{subject}, {shot}, {move}" if shot != "unknown shot type" else f"unknown shot type, {subject}, {move}",
+        "description": f"{subject}, {shot}, {move}" if shot != "unknown shot type" else f"unknown shot type, {subject}, {move}",
     }
+
+
+def gemini_verify_cuts(path: Path) -> dict | None:
+    """Send the reference video and ask for real shot boundaries. None when unavailable."""
+    from .config import settings
+    if not settings.gemini_api_key:
+        return None
+    import base64
+    import httpx
+    blob = path.read_bytes()
+    if len(blob) > 18_000_000:
+        proxy = path.with_suffix(".gemini.mp4")
+        try:
+            _run(["ffmpeg", "-y", "-i", str(path), "-vf", "scale=480:-2", "-c:v", "libx264", "-preset", "veryfast",
+                  "-crf", "28", "-c:a", "aac", "-b:a", "64k", str(proxy)])
+            blob = proxy.read_bytes()
+        except RuntimeError:
+            return None
+        if len(blob) > 18_000_000:
+            return None
+    prompt = (
+        "Watch this reference reel. Return JSON {confident:boolean, cuts:[{time, confidence, shot, subject, framing, camera_move, description}]}. "
+        "time is seconds from the start. The first cut is 0. confidence is 0 to 1. "
+        "Only mark a cut where the shot actually changes. A pan, zoom, or exposure shift is not a cut."
+    )
+    try:
+        r = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
+            headers={"x-goog-api-key": settings.gemini_api_key},
+            json={"contents": [{"role": "user", "parts": [
+                {"text": prompt},
+                {"inlineData": {"mimeType": "video/mp4", "data": base64.b64encode(blob).decode()}},
+            ]}], "generationConfig": {"responseMimeType": "application/json"}},
+            timeout=120,
+        )
+        if r.status_code >= 400:
+            return None
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        data = __import__("json").loads(text)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def apply_gemini_cuts(cuts: dict, verdict: dict | None) -> dict:
+    """Prefer Gemini boundaries when it is confident and the times are usable."""
+    if not verdict or not verdict.get("confident"):
+        kept = dict(cuts)
+        kept.setdefault("source", "heuristic")
+        return kept
+    rows = verdict.get("cuts") if isinstance(verdict.get("cuts"), list) else []
+    times = []
+    confidence = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            t = float(row.get("time"))
+        except (TypeError, ValueError):
+            continue
+        conf = float(row.get("confidence") or 0)
+        if conf < 0.6 or t < 0 or t >= float(cuts.get("duration") or 0) - 0.2:
+            continue
+        if times and t - times[-1] < 0.35:
+            continue
+        times.append(round(t, 3))
+        confidence.append(round(conf, 3))
+    if not times or times[0] != 0.0:
+        times = [0.0] + [t for t in times if t > 0.05]
+        confidence = [1.0] + confidence[: max(0, len(times) - 1)]
+    if len(times) < 1:
+        kept = dict(cuts)
+        kept.setdefault("source", "heuristic")
+        return kept
+    duration = float(cuts["duration"])
+    shots = [round((times[i + 1] if i + 1 < len(times) else duration) - times[i], 3) for i in range(len(times))]
+    updated = dict(cuts)
+    updated.update({"cuts": times, "shots": shots, "confidence": confidence, "source": "gemini", "gemini_shots": rows})
+    return updated
 
 
 def gemini_describe_shots(path: Path, shots: list[dict]) -> list[dict] | None:
@@ -474,8 +553,9 @@ def gemini_describe_shots(path: Path, shots: list[dict]) -> list[dict] | None:
     import base64
     import httpx
     parts = [{"text": (
-        "Describe each attached frame in order. Return JSON {shots:[{shot,subject,motion,description}]}. "
-        "shot is one of wide, medium, close-up, detail, face, product, text."
+        "Describe each attached frame in order. Return JSON {shots:[{shot,subject,framing,camera_move,description}]}. "
+        "shot is one of wide, medium, close-up, detail, face, product, text. "
+        "subject is what the shot shows. framing is the composition. camera_move is pan, tilt, push, handheld, or still."
     )}]
     for shot in shots[:16]:
         frame = _frame_at(path, float(shot["start"]) + float(shot["duration"]) / 2)
@@ -506,7 +586,9 @@ def gemini_describe_shots(path: Path, shots: list[dict]) -> list[dict] | None:
 
 
 def analyze_reference(path: Path, work: Path) -> dict:
-    cuts = detect_cuts(path)
+    detected = detect_cuts(path)
+    detected.setdefault("source", "heuristic")
+    cuts = apply_gemini_cuts(detected, gemini_verify_cuts(path))
     transitions = classify_transitions(path, cuts["cuts"])
     look = color_look(path)
     work.mkdir(parents=True, exist_ok=True)
@@ -547,6 +629,8 @@ def analyze_reference(path: Path, work: Path) -> dict:
         "summary": summary,
         "audio": str(audio) if audio.is_file() else "",
         "shot_notes": _shot_notes(path, cuts, transitions, beats),
+        "confidence": cuts.get("confidence") or [],
+        "cut_source": cuts.get("source") or "heuristic",
     }
 
 
@@ -566,12 +650,23 @@ def _shot_notes(path: Path, cuts: dict, transitions: list[str], beats: dict) -> 
     durs = cuts["shots"]
     for i, (start, dur) in enumerate(zip(starts, durs)):
         note = describe_shot(path, start, dur)
+        confs = cuts.get("confidence") or []
         note.update({
             "n": i + 1,
             "start": round(start, 3),
             "duration": round(dur, 3),
             "transition_out": transitions[i] if i < len(transitions) else "hard",
+            "confidence": confs[i] if i < len(confs) else None,
         })
+        rows = cuts.get("gemini_shots") or []
+        if i < len(rows) and isinstance(rows[i], dict):
+            row = rows[i]
+            for key in ("shot", "subject", "framing", "camera_move", "description"):
+                if row.get(key):
+                    note[key] = str(row[key])[:160]
+            if row.get("camera_move") and not row.get("motion"):
+                note["motion"] = str(row["camera_move"])[:40]
+            note["vision"] = "gemini"
         speed = detect_shot_speed(path, start, dur)
         note.update(speed)
         notes.append(note)
@@ -581,13 +676,17 @@ def _shot_notes(path: Path, cuts: dict, transitions: list[str], beats: dict) -> 
         for note, row in zip(notes, vision):
             if not isinstance(row, dict):
                 continue
-            for key in ("shot", "subject", "motion", "description"):
+            for key in ("shot", "subject", "motion", "description", "framing", "camera_move"):
                 if row.get(key):
                     note[key] = str(row[key])[:160]
+            if not row.get("description"):
+                bits = [str(row.get(k) or "") for k in ("subject", "shot", "framing", "camera_move") if row.get(k)]
+                if bits:
+                    note["description"] = ", ".join(bits)[:160]
             note["vision"] = "gemini"
     else:
         for note in notes:
-            note["vision"] = "heuristic"
+            note.setdefault("vision", "heuristic")
     drops = beats.get("drops") or []
     beat_times = beats.get("beats") or []
     for note in notes:

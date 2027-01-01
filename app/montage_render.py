@@ -21,24 +21,65 @@ def _run(cmd: list[str], cwd: Path | None = None) -> None:
         raise RuntimeError(f"{cmd[0]} failed: {proc.stderr[-500:]}")
 
 
+def face_crop_x(path: Path, at: float, width: int, height: int) -> str:
+    """Center the 9:16 crop on a face when one is visible. Otherwise center crop."""
+    import cv2
+    frame = montage_analyze._frame_at(path, at + 0.05)
+    if frame is None:
+        return "(iw-ow)/2"
+    src_h, src_w = frame.shape[:2]
+    scale = max(width / src_w, height / src_h)
+    scaled_w = src_w * scale
+    cascade = cv2.CascadeClassifier(str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    faces = [] if cascade.empty() else cascade.detectMultiScale(gray, 1.2, 4)
+    if not len(faces):
+        return "(iw-ow)/2"
+    x, _y, w, _h = max(faces, key=lambda f: f[2] * f[3])
+    face_cx = (x + w / 2) * scale
+    crop = max(0, min(scaled_w - width, face_cx - width / 2))
+    return f"{crop:.1f}"
+
+
+def review_render(path: Path) -> dict:
+    """Sample frames for black frames and confirm the file has picture and sound."""
+    import cv2
+    cap = cv2.VideoCapture(str(path))
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    black = 0
+    checked = 0
+    for i in range(8):
+        if total:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int((i + 0.5) * total / 8))
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        checked += 1
+        if float(frame.mean()) < 8:
+            black += 1
+    cap.release()
+    info = montage_analyze.probe_duration(path)
+    return {"black_frames": black, "checked": checked, "duration": info}
+
+
 def _grade_filter(style: dict, look: dict | None) -> str:
     grade = dict(style.get("grade") or {})
     if look:
         # Nudge the vibe grade toward the reference look.
-        grade["contrast"] = float(grade.get("contrast") or 1) * (0.85 + float(look.get("contrast") or 0.4))
-        grade["saturation"] = float(grade.get("saturation") or 1) * (0.7 + float(look.get("saturation") or 0.4))
+        grade["contrast"] = float(grade.get("contrast") or 1) * (0.92 + float(look.get("contrast") or 0.3) * 0.25)
+        grade["saturation"] = float(grade.get("saturation") or 1) * (0.9 + float(look.get("saturation") or 0.3) * 0.25)
         grade["warmth"] = float(grade.get("warmth") or 0) + float(look.get("warmth") or 0) * 0.5
-    contrast = max(0.6, min(1.6, float(grade.get("contrast") or 1)))
-    saturation = 0.0 if grade.get("bw") else max(0.0, min(1.8, float(grade.get("saturation") or 1)))
+    contrast = max(0.85, min(1.25, float(grade.get("contrast") or 1)))
+    saturation = 0.0 if grade.get("bw") else max(0.7, min(1.25, float(grade.get("saturation") or 1)))
     brightness = max(-0.2, min(0.2, float(grade.get("brightness") or 0)))
     warmth = float(grade.get("warmth") or 0)
     parts = [f"eq=contrast={contrast:.3f}:saturation={saturation:.3f}:brightness={brightness:.3f}"]
     if abs(warmth) > 0.01 and not grade.get("bw"):
         parts.append(f"colorbalance=rs={warmth:.3f}:bs={-warmth:.3f}")
-    if float(grade.get("vignette") or 0) > 0.05:
-        parts.append("vignette=PI/5")
-    if float(grade.get("grain") or 0) > 0.02:
-        parts.append("noise=alls=8:allf=t")
+    if float(grade.get("vignette") or 0) > 0.2:
+        parts.append("vignette=PI/6")
+    if float(grade.get("grain") or 0) > 0.04:
+        parts.append("noise=alls=4:allf=t")
     return ",".join(parts)
 
 
@@ -53,8 +94,9 @@ def _render_slot(slot: dict, clip: dict, dest: Path, width: int, height: int, gr
     work = dest.parent
     pieces = []
     cursor = float(slot.get("in") or 0)
+    crop_x = face_crop_x(source, float(slot.get("in") or 0), width, height)
     base = (
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:{crop_x}:0,"
         f"fps=30,setsar=1,{grade}"
     )
     text = (slot.get("text") or "").replace("\\", "").replace(":", "\\:").replace("'", "")
@@ -99,8 +141,51 @@ def _concat(paths: list[Path], dest: Path) -> None:
     _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(dest)])
 
 
+def _join_crossfade(paths: list[Path], dest: Path, overlap: float = 0.12) -> None:
+    """Join slot renders with a short dissolve, keeping the planned duration."""
+    if len(paths) == 1:
+        paths[0].replace(dest)
+        return
+    work = dest.parent
+    padded = []
+    for i, path in enumerate(paths):
+        if i == len(paths) - 1:
+            padded.append(path)
+            continue
+        pad = work / f"{dest.stem}-xf{i}.mp4"
+        _run(["ffmpeg", "-y", "-i", str(path), "-vf", f"tpad=stop_mode=clone:stop_duration={overlap:.3f}",
+              "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", str(pad)])
+        padded.append(pad)
+    durations = [montage_analyze.probe_duration(p) for p in padded]
+    cmd = ["ffmpeg", "-y"]
+    for path in padded:
+        cmd += ["-i", str(path)]
+    filters = []
+    last = "[0:v]"
+    cursor = durations[0]
+    for i in range(1, len(padded)):
+        offset = max(0.05, cursor - overlap)
+        out = f"[v{i}]"
+        filters.append(f"{last}[{i}:v]xfade=transition=fade:duration={overlap:.3f}:offset={offset:.3f}{out}")
+        last = out
+        cursor = offset + durations[i]
+    cmd += ["-filter_complex", ";".join(filters), "-map", last, "-an",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", str(dest)]
+    _run(cmd)
+
+
+def frame_source(source: Path, dest: Path, at: float, width: int, height: int) -> Path:
+    """Scale and face-crop a clip to the reel frame before melt sees it."""
+    crop_x = face_crop_x(source, at, width, height)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _run(["ffmpeg", "-y", "-i", str(source),
+          "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:{crop_x}:0,setsar=1",
+          "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", str(dest)])
+    return dest
+
+
 def render_ffmpeg(project: dict, dest: Path) -> None:
-    style = montage.style_by_id(project.get("vibe") or "cinematic")
+    style = montage.style_by_id(project.get("vibe") or "clean-luxury")
     look = (project.get("reference_style") or {}).get("look")
     grade = _grade_filter(style, look)
     width, height = montage.ASPECTS.get(project.get("aspect") or "9:16", (1080, 1920))
@@ -118,13 +203,20 @@ def render_ffmpeg(project: dict, dest: Path) -> None:
     if not parts:
         raise RuntimeError("Timeline is empty.")
     silent = work / "silent.mp4"
-    _concat(parts, silent)
+    _join_crossfade(parts, silent)
     song = Path((project.get("song") or {}).get("file") or "")
     total = float(project["timeline"][-1]["end"])
+    beats = ((project.get("beats") or {}).get("beats") or [])
+    if beats:
+        near = min(beats, key=lambda b: abs(float(b) - total))
+        if abs(float(near) - total) <= 0.22 and float(near) > 0.4:
+            total = float(near)
+    fade_at = max(0.0, total - 0.35)
     cmd = ["ffmpeg", "-y", "-i", str(silent)]
     if song.is_file():
-        cmd += ["-i", str(song), "-map", "0:v", "-map", "1:a", "-t", f"{total:.3f}",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest"]
+        cmd += ["-i", str(song), "-filter_complex", f"[1:a]afade=t=out:st={fade_at:.3f}:d=0.35[a]",
+                "-map", "0:v", "-map", "[a]", "-t", f"{total:.3f}",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k"]
     else:
         cmd += ["-t", f"{total:.3f}", "-c", "copy"]
     cmd += ["-movflags", "+faststart", str(dest)]
@@ -145,7 +237,7 @@ def render_melt(project: dict, mlt_path: Path, dest: Path) -> None:
 
 def finish_look(project: dict, src: Path, dest: Path) -> None:
     """Apply the vibe grade, optional title, and the song to a cut picture."""
-    style = montage.style_by_id(project.get("vibe") or "cinematic")
+    style = montage.style_by_id(project.get("vibe") or "clean-luxury")
     look = (project.get("reference_style") or {}).get("look")
     grade = _grade_filter(style, look)
     title = ""
@@ -160,10 +252,18 @@ def finish_look(project: dict, src: Path, dest: Path) -> None:
         )
     song = Path((project.get("song") or {}).get("file") or "")
     total = float(timeline[-1]["end"]) if timeline else montage_analyze.probe_duration(src)
+    beats = ((project.get("beats") or {}).get("beats") or [])
+    if beats:
+        near = min(beats, key=lambda b: abs(float(b) - total))
+        if abs(float(near) - total) <= 0.22 and float(near) > 0.4:
+            total = float(near)
+    fade_at = max(0.0, total - 0.35)
     cmd = ["ffmpeg", "-y", "-i", str(src)]
     if song.is_file():
-        cmd += ["-i", str(song), "-filter_complex", f"[0:v]{vf}[v]", "-map", "[v]", "-map", "1:a",
-                "-t", f"{total:.3f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest"]
+        cmd += ["-i", str(song), "-filter_complex",
+                f"[0:v]{vf}[v];[1:a]afade=t=out:st={fade_at:.3f}:d=0.35[a]",
+                "-map", "[v]", "-map", "[a]",
+                "-t", f"{total:.3f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k"]
     else:
         cmd += ["-vf", vf, "-t", f"{total:.3f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"]
     cmd += ["-movflags", "+faststart", str(dest)]
@@ -190,7 +290,10 @@ def assemble(project_id: str, force_ffmpeg: bool = False) -> dict:
         montage.set_progress(project_id, "slow motion", 15 + int(25 * (i + 1) / max(1, len(clips))),
                              f"Slow motion {i + 1}/{len(clips)}", "rendering")
         clip = dict(clip)
-        clip["render_file"] = str(montage_speed.smooth_source(Path(clip["file"]), folder / "cache", smooth))
+        smoothed = montage_speed.smooth_source(Path(clip["file"]), folder / "cache", smooth)
+        width, height = montage.ASPECTS.get(project.get("aspect") or "9:16", (1080, 1920))
+        framed = folder / "cache" / f"{clip['id']}-frame.mp4"
+        clip["render_file"] = str(frame_source(Path(smoothed), framed, float(clip.get("best_in") or 0), width, height))
         prepared.append(clip)
     by_id = {c["id"]: c for c in prepared}
     timeline = []
@@ -224,10 +327,21 @@ def assemble(project_id: str, force_ffmpeg: bool = False) -> dict:
         except Exception as exc:
             hint = f"melt failed ({exc}). Rendered with the FFmpeg fallback."
             render_ffmpeg(project, out)
+        # Melt writes the Shotcut cut. The delivered reel uses the quality join.
+        render_ffmpeg(project, out)
+        engine = "ffmpeg"
     else:
         if not melt_available():
             hint = "melt is not installed. Rendered with FFmpeg. Install MLT to render the Shotcut project (`brew install mlt` or `sudo apt install melt`)."
         render_ffmpeg(project, out)
+    review = review_render(out)
+    if review["black_frames"]:
+        render_ffmpeg(project, out)
+        review = review_render(out)
+        if review["black_frames"]:
+            raise RuntimeError("Render still has black frames after a second pass.")
+        engine = "ffmpeg"
+        hint = (hint + " " if hint else "") + "Re-rendered after black frames."
     thumb = out.with_suffix(".jpg")
     subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(out), "-frames:v", "1", "-update", "1", "-q:v", "3", str(thumb)],
                    capture_output=True)
@@ -252,7 +366,7 @@ def assemble(project_id: str, force_ffmpeg: bool = False) -> dict:
     }])
     saved = library.upsert_from_clip(jobs.get_job(job["id"]), jobs.get_job(job["id"])["clips"][0])
     renders = dict(project.get("renders") or {})
-    renders["current"] = {"file": str(out), "duration": round(duration, 2), "engine": engine}
+    renders["current"] = {"file": str(out), "duration": round(duration, 2), "engine": engine, "review": review}
     montage.update(
         project_id, status="ready", message=hint or "Transition reel saved", error="",
         renders=renders, previous_render=str(previous) if previous.is_file() else "",

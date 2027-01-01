@@ -1056,7 +1056,7 @@ async def patch_montage(project_id: str, request: Request):
     if "title" in body:
         fields["title"] = str(body.get("title") or "Transition reel")[:120]
     if "vibe" in body:
-        fields["vibe"] = str(body.get("vibe") or "cinematic")[:40]
+        fields["vibe"] = str(body.get("vibe") or "clean-luxury")[:40]
     if "length" in body:
         length = int(body.get("length") or 0)
         fields["length"] = length if length in montage.LENGTHS else 15

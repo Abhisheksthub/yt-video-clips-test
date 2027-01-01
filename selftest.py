@@ -849,6 +849,58 @@ Script:
     warm_look = montage_analyze.color_look(warm)
     cool_look = montage_analyze.color_look(cool)
     check(warm_look["warmth"] > cool_look["warmth"] + 0.15, "color look extraction separates warm and cool clips")
+    heuristic = montage_analyze.detect_cuts(continuous)
+    unsure = montage_analyze.apply_gemini_cuts(heuristic, {"confident": False, "cuts": [
+        {"time": 0, "confidence": 0.95}, {"time": 2.0, "confidence": 0.95}]})
+    check(unsure["cuts"] == heuristic["cuts"] and unsure.get("source") == "heuristic",
+          "unconfident Gemini leaves the local cut list")
+    sure = montage_analyze.apply_gemini_cuts(dict(heuristic, source="heuristic"), {"confident": True, "cuts": [
+        {"time": 0.0, "confidence": 0.96}, {"time": 2.4, "confidence": 0.91}, {"time": 5.0, "confidence": 0.4}]})
+    check(sure.get("source") == "gemini" and sure["cuts"] == [0.0, 2.4] and sure["confidence"][1] == 0.91,
+          "confident Gemini cuts replace the local detector and keep per-cut confidence")
+    real_verify = montage_analyze.gemini_verify_cuts
+    real_describe = montage_analyze.gemini_describe_shots
+    settings.gemini_api_key = "test-key"
+    montage_analyze.gemini_verify_cuts = lambda path: {"confident": True, "cuts": [
+        {"time": 0.0, "confidence": 0.97, "shot": "wide", "subject": "moving color bars",
+         "framing": "full frame", "camera_move": "pan",
+         "description": "moving color bars, wide, full frame, pan"}]}
+    montage_analyze.gemini_describe_shots = lambda path, shots: [
+        {"shot": "wide", "subject": "moving color bars", "framing": "full frame",
+         "camera_move": "pan", "description": "moving color bars, wide, full frame, pan"}]
+    gem = montage_analyze.analyze_reference(continuous, tmp / "gem-work")
+    check(gem.get("cut_source") == "gemini" and gem["cuts"] == [0.0] and "color bars" in gem["shot_notes"][0]["description"],
+          "mocked Gemini verification keeps one confident shot and a real description")
+    montage_analyze.gemini_verify_cuts = lambda path: {"confident": False, "cuts": [
+        {"time": 0, "confidence": 0.2}, {"time": 3.0, "confidence": 0.2}]}
+    local = montage_analyze.analyze_reference(continuous, tmp / "gem-work-2")
+    check(local.get("cut_source") == "heuristic" and len(local["cuts"]) == 1,
+          "low-confidence Gemini does not invent cuts on a one-shot reference")
+    montage_analyze.gemini_verify_cuts = real_verify
+    montage_analyze.gemini_describe_shots = real_describe
+    settings.gemini_api_key = ""
+    plain_note = montage_analyze.describe_shot(continuous, 1.0, 1.0)
+    check(plain_note["shot"] != "detail" and ("unknown shot type" in plain_note["description"] or plain_note["shot"] in ("wide", "medium", "close-up", "text")),
+          "offline shot notes say unknown shot type instead of a repeated label")
+    grade = montage_render._grade_filter({"grade": {"contrast": 1.8, "saturation": 1.9, "vignette": 0.1, "grain": 0.01}}, None)
+    check("contrast=1.250" in grade and "saturation=1.250" in grade and "vignette" not in grade and "noise=" not in grade,
+          "grade defaults stay restrained")
+    land = tmp / "face-land.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=gray:s=640x360:d=0.6", "-pix_fmt", "yuv420p", str(land)],
+                   capture_output=True)
+    import cv2
+    real_cascade = cv2.CascadeClassifier
+
+    class FakeCascade:
+        def empty(self):
+            return False
+        def detectMultiScale(self, *a, **k):
+            return [(480, 80, 90, 90)]
+
+    cv2.CascadeClassifier = lambda *a, **k: FakeCascade()
+    crop_x = montage_render.face_crop_x(land, 0.1, 1080, 1920)
+    cv2.CascadeClassifier = real_cascade
+    check(crop_x != "(iw-ow)/2" and float(crop_x) > 40, f"face-aware crop shifts toward the detected face ({crop_x})")
 
     montage_clips = []
     for i, color in enumerate(("red", "blue", "white")):
@@ -868,6 +920,7 @@ Script:
     skill = analyzed.json().get("skill") or {}
     check(analyzed.status_code == 200 and skill.get("slots") and skill.get("length"),
           "reference analysis writes a reel skill")
+    check(all("confidence" in slot for slot in skill["slots"]), "skill slots carry per-cut confidence")
     prog = analyzed.json().get("progress") or {}
     log = prog.get("log") or []
     percents = [row.get("percent") or 0 for row in log]
@@ -934,8 +987,12 @@ Script:
           f"transition reel renders ({rendered.get('engine')})")
     check(skill_len and abs(float(probe.get("duration") or 0) - skill_len) < 0.45,
           f"finished reel matches the reference length ({probe.get('duration')} vs {skill_len})")
+    review = montage_render.review_render(reel)
+    check(review["checked"] >= 6 and review["black_frames"] == 0, "sampled reel frames are not black")
+    check(probe.get("has_audio"), "finished reel keeps a soundtrack")
     if montage_render.melt_available():
-        check(rendered.get("engine") == "melt", "melt renders the transition reel when installed")
+        check((Path(settings.data_dir) / "montage" / mid / "reel-melt.mp4").is_file(),
+              "melt still renders the Shotcut project when installed")
     else:
         forced = montage_render.assemble(mid, force_ffmpeg=True)
         check(forced.get("engine") == "ffmpeg", "FFmpeg fallback renders when melt is missing")
@@ -986,6 +1043,33 @@ Script:
           "clips and a song build an edit without a reference")
     plain_render = montage_render.assemble(plain_id)
     check(plain_render.get("status") == "ready", f"no-reference transition reel renders ({plain_render.get('error', '')})")
+    plain_reel = Path(settings.data_dir) / "montage" / plain_id / "reel.mp4"
+    plain_review = montage_render.review_render(plain_reel)
+    check(plain_review["checked"] >= 6 and plain_review["black_frames"] == 0, "clips-and-song reel has no black sampled frames")
+    plain_slots = plain_render.get("timeline") or client.get(f"/api/montage/{plain_id}").json().get("timeline") or []
+    check(plain_slots and all((slot.get("transition") or "crossfade") in ("crossfade", "flash") for slot in plain_slots[1:]),
+          "a simple clips and song edit uses crossfades, with flash only on a drop")
+    tone = tmp / "tone.wav"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", str(tone)], capture_output=True)
+    with tone.open("rb") as fh:
+        client.post(f"/api/montage/{plain_id}/song", files={"file": ("tone.wav", fh, "audio/wav")})
+    client.post(f"/api/montage/{plain_id}/plan")
+    montage_render.assemble(plain_id, force_ffmpeg=True)
+    tone_reel = Path(settings.data_dir) / "montage" / plain_id / "reel.mp4"
+    tone_dur = montage_analyze.probe_duration(tone_reel)
+    mid_wav = tmp / "tone-mid.wav"
+    end_wav = tmp / "tone-end.wav"
+    subprocess.run(["ffmpeg", "-y", "-ss", f"{tone_dur / 2:.3f}", "-t", "0.2", "-i", str(tone_reel), "-vn", str(mid_wav)], capture_output=True)
+    subprocess.run(["ffmpeg", "-y", "-ss", f"{max(0.0, tone_dur - 0.16):.3f}", "-t", "0.14", "-i", str(tone_reel), "-vn", str(end_wav)], capture_output=True)
+
+    def _wav_rms(path):
+        proc = subprocess.run(["ffmpeg", "-i", str(path), "-af", "astats=metadata=1:reset=0", "-f", "null", "-"],
+                              capture_output=True, text=True)
+        vals = [float(x) for x in re.findall(r"RMS level dB: (-?[\d.]+)", proc.stderr)]
+        return vals[-1] if vals else -99
+
+    check(_wav_rms(end_wav) < _wav_rms(mid_wav) - 2.0,
+          f"song fades at the end instead of cutting mid-beat ({_wav_rms(end_wav):.1f} vs {_wav_rms(mid_wav):.1f})")
     merged = client.post(f"/api/montage/{mid}/slots", json={"action": "merge", "index": 0})
     check(merged.status_code == 200 and len(merged.json()["skill"]["slots"]) < len(skill["slots"]),
           "adjacent skill slots can be merged")
