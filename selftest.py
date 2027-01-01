@@ -835,6 +835,13 @@ Script:
     cuts = montage_analyze.detect_cuts(ref)
     check(len(cuts["cuts"]) >= 3 and any(abs(c - 1.0) < 0.2 for c in cuts["cuts"]) and any(abs(c - 2.0) < 0.2 for c in cuts["cuts"]),
           f"reference cut detection finds the known color cuts ({cuts['cuts']})")
+    continuous = tmp / "continuous.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x568:r=30:d=7.7",
+                    "-vf", "eq=brightness='0.08*sin(t)':eval=frame,crop=320:568:x='20*sin(t)':y=0",
+                    "-pix_fmt", "yuv420p", str(continuous)], capture_output=True)
+    one = montage_analyze.detect_cuts(continuous)
+    check(len(one["cuts"]) == 1 and one["shots"] and abs(one["duration"] - 7.7) < 0.2,
+          f"a continuous pan with brightness change stays one shot ({one['cuts']})")
     warm = tmp / "warm.mp4"
     cool = tmp / "cool.mp4"
     subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0xc46a2d:s=160x280:d=1", "-pix_fmt", "yuv420p", str(warm)], capture_output=True)
@@ -861,6 +868,24 @@ Script:
     skill = analyzed.json().get("skill") or {}
     check(analyzed.status_code == 200 and skill.get("slots") and skill.get("length"),
           "reference analysis writes a reel skill")
+    prog = analyzed.json().get("progress") or {}
+    log = prog.get("log") or []
+    percents = [row.get("percent") or 0 for row in log]
+    check(prog.get("percent") == 100 and percents == sorted(percents) and any(row.get("stage") == "building skill" for row in log),
+          "analysis progress reaches 100 with a monotonic stage log")
+    unsaved = client.post("/api/montage", json={"title": "Unsaved"}).json()
+    with ref_song.open("rb") as fh:
+        client.post(f"/api/montage/{unsaved['id']}/reference", files={"file": ("ref.mp4", fh, "video/mp4")})
+    client.post(f"/api/montage/{unsaved['id']}/analyze")
+    client.post(f"/api/montage/{unsaved['id']}/generate")
+    failed = {}
+    for _ in range(40):
+        failed = client.get(f"/api/montage/{unsaved['id']}").json()
+        if failed.get("status") in ("error", "ready"):
+            break
+        time.sleep(0.2)
+    check(failed.get("status") == "error" and "Save the skill" in (failed.get("error") or ""),
+          "generate refuses an unsaved skill and records the error on the progress bar")
     check(analyzed.json().get("shot_list") and analyzed.json()["shot_list"][0].startswith("Slot 1:"),
           "skill produces a clips-needed shot list")
     saved_skill = client.post("/api/reel-skills", json={"project_id": mid, "name": "Color cuts"})
@@ -961,6 +986,31 @@ Script:
           "clips and a song build an edit without a reference")
     plain_render = montage_render.assemble(plain_id)
     check(plain_render.get("status") == "ready", f"no-reference transition reel renders ({plain_render.get('error', '')})")
+    merged = client.post(f"/api/montage/{mid}/slots", json={"action": "merge", "index": 0})
+    check(merged.status_code == 200 and len(merged.json()["skill"]["slots"]) < len(skill["slots"]),
+          "adjacent skill slots can be merged")
+    one_clip = client.post("/api/montage", json={"title": "One clip"}).json()
+    with montage_clips[0].open("rb") as fh:
+        client.post(f"/api/montage/{one_clip['id']}/clips", files={"file": ("one.mp4", fh, "video/mp4")})
+    client.post(f"/api/montage/{one_clip['id']}/skill/{saved_skill.json()['id']}")
+    reused = client.post(f"/api/montage/{one_clip['id']}/arrange")
+    check(reused.status_code == 200 and reused.json().get("timeline"),
+          "fewer clips than slots still builds a timeline")
+    cancel_id = client.post("/api/montage", json={"title": "Cancel me"}).json()["id"]
+    with montage_clips[0].open("rb") as fh:
+        client.post(f"/api/montage/{cancel_id}/clips", files={"file": ("one.mp4", fh, "video/mp4")})
+    with click.open("rb") as fh:
+        client.post(f"/api/montage/{cancel_id}/song", files={"file": ("click.wav", fh, "audio/wav")})
+    client.post(f"/api/montage/{cancel_id}/plan")
+    client.post(f"/api/montage/{cancel_id}/render")
+    client.post(f"/api/montage/{cancel_id}/cancel")
+    cancelled = {}
+    for _ in range(80):
+        cancelled = client.get(f"/api/montage/{cancel_id}").json()
+        if cancelled.get("status") in ("ready", "error", "cancelled") or cancelled.get("cancel"):
+            break
+        time.sleep(0.2)
+    check(cancelled.get("cancel") is True, "render cancel flag is stored")
 
     # ---- Campaigns ----
     daily = campaigns.schedule_dates(campaigns.normalize({

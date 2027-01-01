@@ -216,27 +216,35 @@ def arrange(skill: dict, clips: list[dict]) -> dict:
             feat = clip_features(Path(clip["file"]))
         feats.append(feat)
     locked = {int(s["n"]): s.get("locked_clip") for s in slots if s.get("locked_clip")}
-    used = set(locked.values())
     assignment = {}
     reasons = []
-    # Greedy: best remaining clip for each unlocked slot, in slot order of strongest preference.
+    if not clips:
+        return {"placements": [], "reasons": ["Upload at least one clip."]}
+    # Fewer clips than slots is allowed: reuse a clip at a different moment.
     open_slots = [s for s in slots if s["n"] not in locked]
     candidates = []
     for slot in open_slots:
         for i, clip in enumerate(clips):
-            if clip["id"] in used:
-                continue
             candidates.append((slot_score(slot, feats[i]), slot["n"], clip["id"], i))
     candidates.sort(reverse=True)
     taken_slots = set()
+    used_once = set()
     for score, n, clip_id, _i in candidates:
-        if n in taken_slots or clip_id in used:
+        if n in taken_slots:
+            continue
+        if clip_id in used_once and len(used_once) < len(clips):
             continue
         assignment[n] = clip_id
         taken_slots.add(n)
-        used.add(clip_id)
+        used_once.add(clip_id)
+    for slot in slots:
+        assignment.setdefault(slot["n"], clips[(int(slot["n"]) - 1) % len(clips)]["id"])
     for n, clip_id in locked.items():
         assignment[n] = clip_id
+    if len(clips) < len(slots):
+        reasons.append(f"{len(clips)} clip(s) for {len(slots)} slots: reusing clips at different moments.")
+    elif len(clips) > len(slots):
+        reasons.append(f"{len(clips)} clips for {len(slots)} slots: keeping the best matches.")
     # Explain moves against upload order.
     by_id = {c["id"]: c for c in clips}
     for slot in slots:
@@ -258,7 +266,9 @@ def arrange(skill: dict, clips: list[dict]) -> dict:
         if clip:
             scored = montage_analyze.score_clip(Path(clip["file"]), clip.get("favorite"))
             span = float(slot.get("duration") or 1)
-            inn = max(0.0, min(float(scored.get("in") or 0), max(0.0, float(clip.get("duration") or span) - span)))
+            reuse = sum(1 for prev in placements if prev.get("clip_id") == clip["id"])
+            base = float(scored.get("in") or 0) + reuse * span
+            inn = max(0.0, min(base, max(0.0, float(clip.get("duration") or span) - span)))
         placements.append({
             "n": slot["n"],
             "clip_id": clip_id or "",

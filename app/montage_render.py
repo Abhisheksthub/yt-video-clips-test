@@ -177,12 +177,18 @@ def assemble(project_id: str, force_ffmpeg: bool = False) -> dict:
     if not project.get("timeline"):
         montage.plan_timeline(project_id)
         project = montage.get(project_id)
+    montage.update(project_id, progress={"stage": "", "percent": 0, "message": "", "started": __import__("time").time(), "elapsed": 0, "eta": 0, "error": "", "log": []})
+    montage.set_progress(project_id, "preparing clips", 10, "Preparing clips", "rendering")
     folder = montage.project_dir(project_id)
     from . import montage_speed
     smooth = bool(project.get("smooth_slowmo", True))
     clips = project.get("clips") or []
     prepared = []
-    for clip in clips:
+    for i, clip in enumerate(clips):
+        if (montage.get(project_id) or {}).get("cancel"):
+            raise RuntimeError("Cancelled")
+        montage.set_progress(project_id, "slow motion", 15 + int(25 * (i + 1) / max(1, len(clips))),
+                             f"Slow motion {i + 1}/{len(clips)}", "rendering")
         clip = dict(clip)
         clip["render_file"] = str(montage_speed.smooth_source(Path(clip["file"]), folder / "cache", smooth))
         prepared.append(clip)
@@ -208,6 +214,7 @@ def assemble(project_id: str, force_ffmpeg: bool = False) -> dict:
         shutil.copy2(out, previous)
     engine = "ffmpeg"
     hint = ""
+    montage.set_progress(project_id, "rendering", 70, "Rendering", "rendering")
     if melt_available() and not force_ffmpeg:
         raw = folder / "reel-melt.mp4"
         try:
@@ -246,8 +253,9 @@ def assemble(project_id: str, force_ffmpeg: bool = False) -> dict:
     saved = library.upsert_from_clip(jobs.get_job(job["id"]), jobs.get_job(job["id"])["clips"][0])
     renders = dict(project.get("renders") or {})
     renders["current"] = {"file": str(out), "duration": round(duration, 2), "engine": engine}
-    return montage.update(
+    montage.update(
         project_id, status="ready", message=hint or "Transition reel saved", error="",
         renders=renders, previous_render=str(previous) if previous.is_file() else "",
         job_id=job["id"], clip_id=clip_id, saved_id=(saved or {}).get("id") or "", engine=engine,
     )
+    return montage.set_progress(project_id, "saving", 100, hint or "Saved to Saved Videos", "ready")

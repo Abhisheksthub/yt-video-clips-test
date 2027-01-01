@@ -1062,6 +1062,8 @@ async def patch_montage(project_id: str, request: Request):
         fields["length"] = length if length in montage.LENGTHS else 15
     if "aspect" in body and body.get("aspect") in montage.ASPECTS:
         fields["aspect"] = body["aspect"]
+    if "wizard" in body:
+        fields["wizard"] = str(body.get("wizard") or "reference")[:20]
     if "smooth_slowmo" in body:
         fields["smooth_slowmo"] = bool(body.get("smooth_slowmo"))
     if "clips" in body and isinstance(body["clips"], list):
@@ -1171,7 +1173,10 @@ async def save_reel_skill(request: Request):
         skill["name"] = str(body.get("name") or skill.get("name") or "Reel skill")
     if not skill.get("slots"):
         raise HTTPException(400, "Analyze a reference before saving a skill")
-    return montage_skill.save_skill(skill)
+    saved = montage_skill.save_skill(skill)
+    if body.get("project_id"):
+        montage.update(str(body["project_id"]), skill=saved, skill_saved=True, wizard="clips", message="Skill saved")
+    return saved
 
 
 @app.get("/api/reel-skills/{skill_id}")
@@ -1212,7 +1217,8 @@ def apply_reel_skill(project_id: str, skill_id: str):
     if not skill:
         raise HTTPException(404, "Skill not found")
     return montage.update(project_id, skill=skill, shot_list=montage_skill.shot_list(skill),
-                          length=skill.get("length"), status="analyzed", message="Skill loaded")
+                          length=skill.get("length"), status="analyzed", skill_saved=True, wizard="clips",
+                          message="Skill loaded")
 
 
 @app.post("/api/montage/{project_id}/arrange")
@@ -1228,9 +1234,58 @@ def montage_arrange(project_id: str):
 def montage_analyze_route(project_id: str):
     _montage_or_404(project_id)
     try:
+        montage.update(project_id, cancel=False, progress={"stage": "starting", "percent": 1, "message": "Starting analysis", "started": __import__("time").time(), "elapsed": 0, "eta": 0, "error": "", "log": []})
         return montage.analyze(project_id)
     except Exception as exc:
+        montage.fail_progress(project_id, str(exc))
         raise HTTPException(400, str(exc))
+
+
+@app.post("/api/montage/{project_id}/slots")
+async def montage_slot_edit(project_id: str, request: Request):
+    _montage_or_404(project_id)
+    body = await request.json()
+    try:
+        return montage.edit_skill_slots(project_id, str(body.get("action") or ""), int(body.get("index") or 0),
+                                        body.get("at"), body.get("duration"))
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/montage/{project_id}/generate")
+def montage_generate(project_id: str):
+    project = _montage_or_404(project_id)
+    if project.get("status") in ("rendering", "generating"):
+        raise HTTPException(409, "Already working")
+    montage.update(project_id, status="generating", cancel=False, error="",
+                   progress={"stage": "starting", "percent": 1, "message": "Starting", "started": __import__("time").time(), "elapsed": 0, "eta": 0, "error": "", "log": []})
+
+    def _run():
+        try:
+            current = montage.get(project_id) or {}
+            if (current.get("skill") or {}).get("slots"):
+                if not current.get("skill_saved"):
+                    raise RuntimeError("Save the skill before generating.")
+                montage.arrange_clips(project_id)
+            else:
+                montage.plan_timeline(project_id)
+            if (montage.get(project_id) or {}).get("cancel"):
+                montage.update(project_id, status="cancelled", message="Cancelled")
+                return
+            montage.set_progress(project_id, "rendering", 75, "Rendering", "rendering")
+            montage_render.assemble(project_id)
+            montage.set_progress(project_id, "saving", 100, "Saved to Saved Videos", "ready")
+        except Exception as exc:
+            montage.fail_progress(project_id, str(exc)[-500:])
+
+    _job_pool.submit(_run)
+    return {"ok": True}
+
+
+@app.post("/api/montage/{project_id}/cancel")
+def montage_cancel(project_id: str):
+    _montage_or_404(project_id)
+    return montage.update(project_id, cancel=True, message="Cancelling…")
 
 
 @app.post("/api/montage/{project_id}/plan")

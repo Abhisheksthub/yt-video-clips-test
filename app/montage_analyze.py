@@ -146,36 +146,115 @@ def _drops(times, energy) -> list[float]:
     return drops[:8]
 
 
-def detect_cuts(path: Path, threshold: float = 0.12) -> dict:
-    """Shot boundaries from frame differences. Returns cut times and shot lengths."""
+def _hist(frame) -> np.ndarray:
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
+    cv2.normalize(hist, hist)
+    return hist
+
+
+def _ahash(frame) -> np.ndarray:
+    gray = cv2.cvtColor(cv2.resize(frame, (16, 16)), cv2.COLOR_BGR2GRAY)
+    return gray > float(np.mean(gray))
+
+
+def _same_scene(a, b) -> tuple[bool, float]:
+    """True when frames on both sides of a candidate cut still look like one shot."""
+    corr = float(cv2.compareHist(_hist(a), _hist(b), cv2.HISTCMP_CORREL))
+    hash_dist = float(np.mean(_ahash(a) != _ahash(b)))
+    edges_a = cv2.Canny(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), 60, 140)
+    edges_b = cv2.Canny(cv2.cvtColor(b, cv2.COLOR_BGR2GRAY), 60, 140)
+    edge_corr = float(cv2.compareHist(
+        cv2.calcHist([edges_a], [0], None, [8], [0, 256]),
+        cv2.calcHist([edges_b], [0], None, [8], [0, 256]),
+        cv2.HISTCMP_CORREL,
+    ))
+    same = corr >= 0.82 and hash_dist <= 0.28 and edge_corr >= 0.7
+    confidence = max(0.0, min(1.0, (1.0 - corr) * 0.7 + hash_dist * 0.3))
+    return same, confidence
+
+
+def _pyscene_cuts(path: Path) -> list[float] | None:
+    try:
+        from scenedetect import AdaptiveDetector, ContentDetector, SceneManager, open_video
+    except Exception:
+        return None
+    try:
+        video = open_video(str(path))
+        manager = SceneManager()
+        manager.add_detector(AdaptiveDetector(adaptive_threshold=3.0, min_scene_len=15))
+        manager.detect_scenes(video, show_progress=False)
+        scenes = manager.get_scene_list()
+        if not scenes:
+            video = open_video(str(path))
+            manager = SceneManager()
+            manager.add_detector(ContentDetector(threshold=27.0, min_scene_len=15))
+            manager.detect_scenes(video, show_progress=False)
+            scenes = manager.get_scene_list()
+        return [round(start.get_seconds(), 3) for start, _end in scenes]
+    except Exception:
+        return None
+
+
+def detect_cuts(path: Path, threshold: float = 0.22) -> dict:
+    """Shot boundaries that ignore pans, exposure shifts, and compression flicker."""
     cap = cv2.VideoCapture(str(path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    prev = None
-    cuts = [0.0]
-    idx = 0
+    frames = []
     brightness = []
     while True:
         ok, frame = cap.read()
         if not ok:
             break
         small = cv2.resize(frame, (64, 114))
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        brightness.append(float(np.mean(gray)))
-        if prev is not None:
-            diff = float(np.mean(cv2.absdiff(small, prev))) / 255.0
-            if diff >= threshold:
-                t = idx / fps
-                if t - cuts[-1] >= 0.18:
-                    cuts.append(t)
-        prev = small
-        idx += 1
+        frames.append(small)
+        brightness.append(float(np.mean(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))))
     cap.release()
-    duration = idx / fps if fps else probe_duration(path)
-    if duration - cuts[-1] > 0.05:
-        cuts.append(duration)
-    shots = [round(cuts[i + 1] - cuts[i], 3) for i in range(len(cuts) - 1)]
-    return {"cuts": [round(c, 3) for c in cuts[:-1]], "shots": shots, "duration": round(duration, 3),
-            "brightness": brightness[:: max(1, len(brightness) // 40)]}
+    duration = len(frames) / fps if fps else probe_duration(path)
+    scores = [0.0]
+    for i in range(1, len(frames)):
+        scores.append(float(np.mean(cv2.absdiff(frames[i], frames[i - 1]))) / 255.0)
+    candidates = _pyscene_cuts(path)
+    if candidates is None:
+        candidates = [0.0]
+        window = []
+        for i, score in enumerate(scores):
+            window.append(score)
+            if len(window) > 12:
+                window.pop(0)
+            adaptive = float(np.mean(window) + 2.4 * np.std(window))
+            if score >= max(threshold, adaptive) and i / fps - candidates[-1] >= 0.2:
+                candidates.append(i / fps)
+    if not candidates or candidates[0] != 0.0:
+        candidates = [0.0] + [c for c in candidates if c > 0.05]
+    kept = [0.0]
+    confidence = [1.0]
+    min_shot = 0.55
+    for cut in candidates[1:]:
+        idx = min(len(frames) - 1, max(1, int(round(cut * fps))))
+        before = frames[max(0, idx - 3)]
+        after = frames[min(len(frames) - 1, idx + 3)]
+        same, conf = _same_scene(before, after)
+        flash = brightness[idx] > 235 and (idx + 2 >= len(brightness) or brightness[min(len(brightness) - 1, idx + 2)] < 220)
+        if same and not flash:
+            continue
+        gap = cut - kept[-1]
+        if gap < min_shot and not flash:
+            continue
+        kept.append(cut)
+        confidence.append(round(conf if not flash else max(conf, 0.8), 3))
+    if duration - kept[-1] < 0.35 and len(kept) > 1:
+        kept.pop()
+        confidence.pop()
+    end_cuts = kept + [duration]
+    shots = [round(end_cuts[i + 1] - end_cuts[i], 3) for i in range(len(end_cuts) - 1)]
+    return {
+        "cuts": [round(c, 3) for c in kept],
+        "shots": shots,
+        "duration": round(duration, 3),
+        "confidence": confidence,
+        "brightness": brightness[:: max(1, len(brightness) // 40)],
+    }
 
 
 def classify_transitions(path: Path, cuts: list[float]) -> list[str]:
@@ -365,12 +444,14 @@ def describe_shot(path: Path, start: float, duration: float) -> dict:
         shot, subject = "medium", "face"
     elif edges > 0.12 and bright > 0.7:
         shot, subject = "text", "on-screen text"
-    elif edges > 0.08:
-        shot, subject = "detail", "detail"
+    elif edges > 0.14 and face_area == 0 and motion < 4:
+        shot, subject = "unknown shot type", "unclear subject"
     elif bright < 0.28:
         shot, subject = "wide", "dark scene"
+    elif motion > 10:
+        shot, subject = "unknown shot type", "moving scene"
     else:
-        shot, subject = "wide", "scene"
+        shot, subject = "unknown shot type", "scene"
     move = "moving" if motion > 8 else "still"
     rgb = small[:, :, ::-1].reshape(-1, 3).mean(axis=0)
     color = "#%02x%02x%02x" % tuple(int(max(0, min(255, c))) for c in rgb)
@@ -381,7 +462,7 @@ def describe_shot(path: Path, start: float, duration: float) -> dict:
         "brightness": round(bright, 3),
         "color": color,
         "edges": round(edges, 3),
-        "description": f"{shot} of {subject}, {move}",
+                "description": f"{subject}, {shot}, {move}" if shot != "unknown shot type" else f"unknown shot type, {subject}, {move}",
     }
 
 

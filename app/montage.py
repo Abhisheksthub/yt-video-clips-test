@@ -135,12 +135,56 @@ def create(title: str = "") -> dict:
         "saved_id": "",
         "engine": "",
         "smooth_slowmo": True,
+        "skill_saved": False,
+        "wizard": "reference",
+        "progress": {"stage": "", "percent": 0, "message": "", "started": 0, "elapsed": 0, "eta": 0, "error": "", "log": []},
+        "cancel": False,
+        "analysis_notice": "",
+        "plan_note": "",
         "created": now,
         "updated": now,
     }
     with _lock:
         _write(project)
     return copy.deepcopy(project)
+
+
+def set_progress(project_id: str, stage: str, percent: float, message: str, status: str | None = None) -> dict:
+    project = get(project_id) or {}
+    prev = project.get("progress") or {}
+    started = float(prev.get("started") or time.time())
+    percent = max(float(prev.get("percent") or 0), min(100.0, float(percent)))
+    if percent >= 100 and status in ("ready", "analyzed", None):
+        percent = 100.0
+    elapsed = max(0.0, time.time() - started)
+    eta = 0.0
+    if 1 < percent < 100:
+        eta = elapsed * (100.0 - percent) / percent
+    log = list(prev.get("log") or [])
+    if not log or log[-1].get("stage") != stage or log[-1].get("percent") != round(percent, 1):
+        log.append({"stage": stage, "percent": round(percent, 1), "t": time.time()})
+    progress = {
+        "stage": stage,
+        "percent": round(percent, 1),
+        "message": message,
+        "started": started,
+        "elapsed": round(elapsed, 1),
+        "eta": round(eta, 1),
+        "error": "",
+        "log": log[-40:],
+    }
+    fields = {"progress": progress, "message": message}
+    if status:
+        fields["status"] = status
+    return update(project_id, **fields)
+
+
+def fail_progress(project_id: str, message: str) -> dict:
+    project = get(project_id) or {}
+    progress = dict(project.get("progress") or {})
+    progress["error"] = message
+    progress["message"] = message
+    return update(project_id, status="error", error=message, message=message, progress=progress)
 
 
 def update(project_id: str, **fields) -> dict:
@@ -382,7 +426,10 @@ def analyze(project_id: str) -> dict:
     ref_path = Path((project.get("reference") or {}).get("file") or "")
     if not ref_path.is_file():
         raise RuntimeError("Upload a reference reel or paste a URL first.")
+    set_progress(project_id, "detecting cuts", 15, "Detecting cuts", "analyzing")
     style = montage_analyze.analyze_reference(ref_path, project_dir(project_id) / "work")
+    set_progress(project_id, "beats and drops", 40, "Reading beats and drops", "analyzing")
+    set_progress(project_id, "reading shots", 65, "Reading shots", "analyzing")
     # Reference audio is the default song. The user still needs the rights to reuse it.
     if style.get("audio") and not (project.get("song") or {}).get("file"):
         set_song(project_id, Path(style["audio"]), "Reference audio", "reference")
@@ -392,9 +439,13 @@ def analyze(project_id: str) -> dict:
     if song.is_file() and (get(project_id) or {}).get("song", {}).get("source") != "reference":
         beats = montage_analyze.detect_beats(song, project_dir(project_id) / "work")
         skill["slots"] = montage_skill.refit_slots(skill, beats.get("beats") or [], beats.get("drops") or [])
-    return update(project_id, reference_style=style, beats=beats, skill=skill,
-                  shot_list=montage_skill.shot_list(skill), length=skill["length"],
-                  status="analyzed", message=style.get("summary") or "Reference analyzed", error="")
+    notice = ""
+    if not settings.gemini_api_key:
+        notice = "Analysis ran without a Gemini key, so shot notes are basic. Add GEMINI_API_KEY for shot descriptions."
+    update(project_id, reference_style=style, beats=beats, skill=skill, skill_saved=False,
+           shot_list=montage_skill.shot_list(skill), length=skill["length"],
+           analysis_notice=notice, error="")
+    return set_progress(project_id, "building skill", 100, style.get("summary") or "Reference analyzed", "analyzed")
 
 
 def arrange_clips(project_id: str) -> dict:
@@ -405,12 +456,19 @@ def arrange_clips(project_id: str) -> dict:
     clips = project.get("clips") or []
     if not skill.get("slots"):
         raise RuntimeError("Analyze a reference before arranging clips.")
-    if len(clips) < len(skill["slots"]):
-        raise RuntimeError(f"This skill needs {len(skill['slots'])} clips. Upload one clip per slot.")
+    if not clips:
+        raise RuntimeError("Upload at least one clip.")
+    update(project_id, progress={"stage": "", "percent": 0, "message": "", "started": time.time(), "elapsed": 0, "eta": 0, "error": "", "log": []})
+    set_progress(project_id, "checking clips", 30, "Checking clips against the skill", "arranging")
     result = montage_skill.arrange(skill, clips)
-    project = update(project_id, arrange_notes=result["reasons"], placements=result["placements"],
-                     status="arranged", message="Clips checked against the skill")
-    return plan_timeline(project_id)
+    update(project_id, arrange_notes=result["reasons"], placements=result["placements"])
+    set_progress(project_id, "building edit", 70, "Building the beat-synced edit", "arranging")
+    planned = plan_timeline(project_id)
+    note = planned.get("message") or "Edit planned"
+    if len(clips) == 1 and len(skill.get("slots") or []) == 1:
+        note = "One clip fills the one-shot skill. Grade, speed, text, and music follow the reference."
+    update(project_id, plan_note=note)
+    return set_progress(project_id, "building edit", 70, note, "planned")
 
 
 def _plan_from_skill(project_id: str, project: dict, skill: dict, clips: list[dict]) -> dict:
@@ -544,6 +602,42 @@ def edit_slot(project_id: str, slot_id: str, changes: dict) -> dict:
     if project.get("skill"):
         fields["skill"] = project["skill"]
     return update(project_id, **fields)
+
+
+def edit_skill_slots(project_id: str, action: str, index: int, at: float | None = None, duration: float | None = None) -> dict:
+    project = get(project_id)
+    if not project:
+        raise KeyError(project_id)
+    skill = dict(project.get("skill") or {})
+    slots = [dict(s) for s in skill.get("slots") or []]
+    if not slots or index < 0 or index >= len(slots):
+        raise RuntimeError("That slot is not in the skill.")
+    if action == "merge" and index + 1 < len(slots):
+        slots[index]["duration"] = round(float(slots[index]["duration"]) + float(slots[index + 1]["duration"]), 3)
+        slots.pop(index + 1)
+    elif action == "split":
+        cut = float(at if at is not None else float(slots[index]["duration"]) / 2)
+        cut = max(0.25, min(float(slots[index]["duration"]) - 0.25, cut))
+        second = dict(slots[index])
+        second["start"] = round(float(slots[index]["start"]) + cut, 3)
+        second["duration"] = round(float(slots[index]["duration"]) - cut, 3)
+        slots[index]["duration"] = round(cut, 3)
+        slots.insert(index + 1, second)
+    elif action == "delete" and len(slots) > 1:
+        slots.pop(index)
+    elif action == "duration" and duration:
+        slots[index]["duration"] = round(max(0.25, float(duration)), 3)
+    else:
+        raise RuntimeError("Unknown slot edit.")
+    cursor = 0.0
+    for i, slot in enumerate(slots):
+        slot["n"] = i + 1
+        slot["start"] = round(cursor, 3)
+        cursor += float(slot["duration"])
+    skill["slots"] = slots
+    skill["length"] = round(cursor, 3)
+    return update(project_id, skill=skill, shot_list=montage_skill.shot_list(skill), length=skill["length"],
+                  skill_saved=False, message="Skill slots updated")
 
 
 def bundled_song(name: str) -> Path | None:
