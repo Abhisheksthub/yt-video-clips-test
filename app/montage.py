@@ -135,6 +135,7 @@ def create(title: str = "") -> dict:
         "saved_id": "",
         "engine": "",
         "smooth_slowmo": True,
+        "beat_swap": False,
         "skill_saved": False,
         "wizard": "reference",
         "progress": {"stage": "", "percent": 0, "message": "", "started": 0, "elapsed": 0, "eta": 0, "error": "", "log": []},

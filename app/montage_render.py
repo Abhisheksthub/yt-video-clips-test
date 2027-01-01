@@ -342,6 +342,18 @@ def assemble(project_id: str, force_ffmpeg: bool = False) -> dict:
             raise RuntimeError("Render still has black frames after a second pass.")
         engine = "ffmpeg"
         hint = (hint + " " if hint else "") + "Re-rendered after black frames."
+    if project.get("beat_swap"):
+        from . import cutout
+        drops = ((project.get("beats") or {}).get("drops") or [])
+        at = float(drops[0]) if drops else max(0.4, montage_analyze.probe_duration(out) * 0.55)
+        swapped = folder / "reel-swap.mp4"
+        try:
+            if cutout.swap_background(out, swapped, at, shake=True):
+                swapped.replace(out)
+            else:
+                hint = (hint + " " if hint else "") + "Background swap skipped because person segmentation is unavailable."
+        except Exception:
+            swapped.unlink(missing_ok=True)
     thumb = out.with_suffix(".jpg")
     subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(out), "-frames:v", "1", "-update", "1", "-q:v", "3", str(thumb)],
                    capture_output=True)

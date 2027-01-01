@@ -28,6 +28,8 @@ Transition Reel renders with **MLT** when `melt` is installed. Mac: `brew instal
 cd reelforge
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+# Premium captions need Pillow, which is in requirements.txt. Mac Apple silicon, Python 3.12:
+# pip install 'pillow>=10.4'
 cp .env.example .env                                   # then add your keys (below)
 python run.py                                          # open http://127.0.0.1:8000
 python selftest.py                                     # optional: offline checks
@@ -49,6 +51,22 @@ With **no keys at all** the app still works: it transcribes locally and picks cl
 Quality is noticeably lower, with no AI-written hooks or trend matching.
 
 No plugins are needed. There is nothing to install in your browser.
+
+## Premium editing
+
+Edit Studio can re-render with spring or eased motion, kinetic captions, and spaced sound design. Motion uses cubic easing and a damped spring instead of a linear `zoompan`. Captions are drawn as transparent frames with Inter or Montserrat, in 1–3 word chunks, with keyword color and an optional highlight box. Sound effects are original CC0 sounds in `assets/sfx`, documented in `assets/sfx/SOURCES.md`. Font licenses are in `assets/fonts`.
+
+In Edit Studio, set Motion style, Caption preset, Kinetic captions, Highlight box, Sound design intensity, taste preset, person cutout, and B-roll picker, then Re-render. Automatic Edit still builds a plan in one click.
+
+Person cutout uses MediaPipe Selfie Segmentation when the optional package is installed:
+
+```bash
+pip install mediapipe
+```
+
+The model is bundled at `assets/models/selfie_segmenter.tflite`. If MediaPipe is missing, cutout is skipped and the edit still renders. Do not let MediaPipe replace OpenCV with version 5; keep `opencv-python-headless<5` from `requirements.txt`. On a Mac with Apple silicon and Python 3.12, install with the same `pip install` commands inside the venv.
+
+Saved Videos has a **Download project** button. It writes a zip with the MP4, FCPXML for Final Cut or DaVinci, and an OpenTimelineIO file.
 
 ## Transition Reel
 

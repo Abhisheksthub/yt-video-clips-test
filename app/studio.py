@@ -90,6 +90,18 @@ def default_plan(hook: str = "") -> dict:
         "broll": [],
         "events": [],
         "source": "default",
+        "motion_style": "spring",
+        "motion_blur": True,
+        "caption_preset": "hormozi",
+        "kinetic_captions": True,
+        "highlight_box": False,
+        "sound_intensity": "subtle",
+        "taste_preset": "",
+        "cutout": False,
+        "cutout_background": "grid",
+        "behind_text": "",
+        "broll_picker": True,
+        "export_format": "zip",
     })
     return base
 
@@ -105,15 +117,14 @@ def apply_preset(plan: dict, preset: str) -> dict:
 
 
 def list_sfx() -> list[str]:
-    if not SFX_DIR.is_dir():
-        return []
-    return sorted(p.stem for p in SFX_DIR.glob("*.wav"))
+    from . import sound
+    sound.synthesize_pack()
+    return sound.list_sfx()
 
 
 def sfx_path(name: str) -> Path | None:
-    stem = Path(name or "").stem
-    path = SFX_DIR / f"{stem}.wav"
-    return path if stem in list_sfx() and path.is_file() else None
+    from . import sound
+    return sound.sfx_file(name)
 
 
 def plan_path(job_dir: Path, clip_id: str) -> Path:
@@ -220,8 +231,10 @@ def auto_plan(segments: list[dict], start: float, end: float, hook: str, preset:
                 plan["broll"] = [b for b in raw["broll"] if isinstance(b, dict)][:6]
             if raw.get("mood") in MOOD_TRACKS:
                 plan["mood"] = raw["mood"]
-            if raw.get("caption_style") in ("hormozi", "mrbeast", "minimal", "karaoke_box"):
+            if raw.get("caption_style") in ("hormozi", "mrbeast", "minimal", "karaoke_box", "explainer", "luxe"):
                 plan["caption_style"] = raw["caption_style"]
+            if raw.get("caption_preset") in ("explainer", "hormozi", "luxe"):
+                plan["caption_preset"] = raw["caption_preset"]
             plan["source"] = provider
             log(f"Automatic Edit plan from {provider}.")
             return plan
@@ -246,4 +259,5 @@ def edit_options_from_plan(plan: dict, base: dict | None = None) -> dict:
     opts["music"] = MOOD_TRACKS.get(mood, opts.get("music") or "")
     opts["music_volume"] = float(plan.get("music_volume") or 0.22)
     opts["caption_style"] = plan.get("caption_style") or "hormozi"
+    opts["caption_preset"] = plan.get("caption_preset") or "hormozi"
     return opts
