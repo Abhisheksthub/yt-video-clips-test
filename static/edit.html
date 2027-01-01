@@ -71,6 +71,10 @@ button:disabled{opacity:.45}
         <label class="check"><input type="checkbox" id="emphasis_zoom"> Zoom on emphasis words</label>
         <label class="check"><input type="checkbox" id="shake"> Shake / impact zoom</label>
         <label class="check"><input type="checkbox" id="hook_zoom"> First-second hook zoom</label>
+        <div class="row">
+          <div><label>Motion style</label><select id="motion_style"><option value="spring">Spring</option><option value="ease">Eased</option><option value="linear">Linear</option><option value="off">Off</option></select></div>
+        </div>
+        <label class="check"><input type="checkbox" id="motion_blur"> Motion blur</label>
       </div>
 
       <div class="section"><h2>B-roll</h2>
@@ -97,17 +101,22 @@ button:disabled{opacity:.45}
 
       <div class="section"><h2>Sound Effects</h2>
         <label class="check"><input type="checkbox" id="sfx"> Auto-place sound effects</label>
+        <label>Sound design intensity</label>
+        <select id="sound_intensity"><option value="off">Off</option><option value="subtle">Subtle</option><option value="full">Full</option></select>
         <div class="actions" id="sfxPreview"></div>
       </div>
 
       <div class="section"><h2>Captions</h2>
         <div class="row">
           <div><label>Style</label><select id="caption_style"><option value="hormozi">Hormozi bold yellow</option><option value="mrbeast">MrBeast outlined</option><option value="minimal">Minimal clean</option><option value="karaoke_box">Karaoke box</option></select></div>
+          <div><label>Caption preset</label><select id="caption_preset"><option value="explainer">Clean white/blue explainer</option><option value="hormozi">Bold Hormozi</option><option value="luxe">Dark/orange luxe</option></select></div>
           <div><label>Highlight</label><input type="color" id="caption_color" value="#ffd600"></div>
           <div><label>Size</label><input type="number" id="caption_size" value="80" min="40" max="140"></div>
           <div><label>Height</label><input type="number" id="caption_margin_v" value="430" min="120" max="900"></div>
         </div>
         <label class="check"><input type="checkbox" id="emojis"> Auto emojis on keywords</label>
+        <label class="check"><input type="checkbox" id="kinetic_captions"> Kinetic captions</label>
+        <label class="check"><input type="checkbox" id="highlight_box"> Morphing highlight box</label>
       </div>
 
       <div class="section"><h2>Hook & Text</h2>
@@ -157,11 +166,11 @@ async function api(path, opts = {}) {
 
 function fill(p) {
   plan = p;
-  ["zoom_mode","transition","mood","caption_style","hook_text","hook_style","grade","pacing","cta_text","caption_size","caption_margin_v","music_volume"].forEach(k => {
+  ["zoom_mode","transition","mood","caption_style","caption_preset","motion_style","sound_intensity","hook_text","hook_style","grade","pacing","cta_text","caption_size","caption_margin_v","music_volume"].forEach(k => {
     if ($(k) && p[k] != null) $(k).value = p[k];
   });
   $("caption_color").value = p.caption_color || "#ffd600";
-  ["ken_burns","emphasis_zoom","shake","hook_zoom","sfx","emojis","grain","vignette","progress_bar","cta"].forEach(k => {
+  ["ken_burns","emphasis_zoom","shake","hook_zoom","sfx","emojis","grain","vignette","progress_bar","cta","motion_blur","kinetic_captions","highlight_box"].forEach(k => {
     $(k).checked = !!p[k];
   });
   $("events").innerHTML = (p.events || []).map((e, i) =>
@@ -174,12 +183,12 @@ function fill(p) {
 
 function readPlan() {
   const next = Object.assign({}, plan);
-  ["zoom_mode","transition","mood","caption_style","hook_text","hook_style","grade","pacing","cta_text"].forEach(k => next[k] = $(k).value);
+  ["zoom_mode","transition","mood","caption_style","caption_preset","motion_style","sound_intensity","hook_text","hook_style","grade","pacing","cta_text"].forEach(k => next[k] = $(k).value);
   next.caption_color = $("caption_color").value;
   next.caption_size = +$("caption_size").value;
   next.caption_margin_v = +$("caption_margin_v").value;
   next.music_volume = +$("music_volume").value;
-  ["ken_burns","emphasis_zoom","shake","hook_zoom","sfx","emojis","grain","vignette","progress_bar","cta"].forEach(k => next[k] = $(k).checked);
+  ["ken_burns","emphasis_zoom","shake","hook_zoom","sfx","emojis","grain","vignette","progress_bar","cta","motion_blur","kinetic_captions","highlight_box"].forEach(k => next[k] = $(k).checked);
   next.events = (plan.events || []).map((e, i) => {
     const inp = document.querySelector(`[data-ev="${i}"]`);
     return Object.assign({}, e, {t: inp ? +inp.value : e.t});

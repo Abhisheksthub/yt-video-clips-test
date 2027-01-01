@@ -10,3 +10,4 @@ faster-whisper>=1.0
 av>=11,<19
 opencv-python-headless>=4.9,<5
 numpy
+pillow>=10.4

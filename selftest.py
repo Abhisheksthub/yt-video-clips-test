@@ -321,8 +321,26 @@ else:
     os.environ["YTDLP_COOKIES_FROM_BROWSER"] = _old
 
 # ---- Edit Studio (offline) ---------------------------------------------------
-check(studio.list_sfx() == ["ding", "impact", "pop", "riser", "shutter", "swoosh", "typing", "whoosh"],
+check(set(studio.list_sfx()) >= {"whoosh", "pop", "click", "boom", "whoosh_soft", "paper"},
       "bundled sound effects listed")
+from app import captions, motion, sound
+check(motion.ease_out_cubic(0) == 0 and motion.ease_out_cubic(1) == 1 and motion.ease_in_out_quint(0.5) == 0.5,
+      "easing curves start, end, and ease")
+check(motion.spring(0) == 0 and motion.spring(0.45) > 1.0 and abs(motion.spring(1.2) - 1) < 0.08,
+      "spring overshoots, then settles")
+chunks = captions.chunk_words([
+    {"word": "Stop", "start": 0.0, "end": 0.2},
+    {"word": "doing", "start": 0.2, "end": 0.4},
+    {"word": "this.", "start": 0.4, "end": 0.7},
+    {"word": "Now", "start": 1.4, "end": 1.6},
+])
+check(len(chunks) == 2 and len(chunks[0]) == 3 and chunks[1][0]["word"] == "Now",
+      "kinetic captions chunk into short phrases")
+spaced = sound.schedule([
+    {"t": 0.0, "type": "zoom"}, {"t": 0.05, "type": "emphasis"}, {"t": 0.1, "type": "cut"},
+    {"t": 1.2, "type": "swap"},
+], intensity="full")
+check(len(spaced) == 2 and spaced[1]["sfx"] == "boom", "sound design keeps a gap and caps hits per second")
 plan = studio.fallback_plan(segments, clips[0]["start"], clips[0]["end"], clips[0]["hook"], "viral")
 check(plan["source"] == "fallback" and plan["events"] and plan["caption_style"] == "hormozi",
       "offline Automatic Edit builds a viral plan")

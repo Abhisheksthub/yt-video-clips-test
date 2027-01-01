@@ -230,7 +230,10 @@ def build_graph(mode: str, info: dict, cx: float | None, shots: list[editor.Shot
         a, b = sh.start - clip_start, sh.end - clip_start
         zoom = ""
         if sh.zoom > 1.001:
-            zoom = (f",scale=w=trunc({W}*{sh.zoom:.4f}/2)*2:h=trunc({H}*{sh.zoom:.4f}/2)*2:flags=bicubic,"
+            # Ease the punch-in instead of jumping straight to the zoomed crop.
+            ease = f"(1-pow(1-min(t/0.28\\,1)\\,3))"
+            z = f"(1+({sh.zoom:.4f}-1)*{ease})"
+            zoom = (f",scale=w='trunc({W}*{z}/2)*2':h='trunc({H}*{z}/2)*2':eval=frame:flags=bicubic,"
                     f"crop={W}:{H}")
         src_label = f"s{i}" if n > 1 else "vf"
         parts.append(f"[{src_label}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS{zoom},setsar=1[v{i}]")
@@ -276,11 +279,11 @@ def build_graph(mode: str, info: dict, cx: float | None, shots: list[editor.Shot
             parts.append(f"[{speech}]asplit=2[sp1][sp2]")
             parts.append("[mus][sp1]sidechaincompress=threshold=0.03:ratio=10:attack=15:release=350[duck]")
             parts.append("[sp2][duck]amix=inputs=2:duration=first:normalize=0[mix]")
-            parts.append("[mix]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+            parts.append("[mix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
         else:
-            parts.append("[mus]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+            parts.append("[mus]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
     elif speech:
-        parts.append(f"[{speech}]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+        parts.append(f"[{speech}]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
     return ";".join(parts)
 
 
@@ -353,8 +356,9 @@ def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict
     emphasis = [e.get("word", "") for e in studio.get("events") or [] if e.get("type") == "emphasis"]
     emojis = {e.get("word", ""): e.get("emoji", "") for e in studio.get("events") or [] if e.get("type") == "emoji"}
     cta = studio.get("cta_text") if studio.get("cta") else ""
+    kinetic = bool(studio.get("kinetic_captions"))
     (out.parent / ass_name).write_text(
-        build_ass(cap_words, overlay_hook, 0.0, total, captions=captions, caption_color=caption_color,
+        build_ass(cap_words, overlay_hook, 0.0, total, captions=captions and not kinetic, caption_color=caption_color,
                   caption_size=caption_size, caption_margin_v=caption_margin_v, hook_overlay=hook_overlay,
                   caption_style=studio.get("caption_style") or "hormozi", emphasis=emphasis,
                   emojis=emojis, cta_text=cta or ""),
@@ -380,7 +384,7 @@ def render_clip(src: Path, out: Path, start: float, end: float, words: list[dict
         raise RuntimeError(f"ffmpeg failed: {proc.stderr[-600:]}")
     (out.parent / tmp_name).replace(out)
     if studio:
-        apply_studio_polish(out, studio, total)
+        apply_studio_polish(out, studio, total, cap_words, emphasis)
 
     thumb = out.with_suffix(".jpg")
     subprocess.run(
@@ -409,9 +413,7 @@ def studio_video_filters(plan: dict) -> str:
         parts.append("vignette=PI/5")
     if plan.get("grain"):
         parts.append("noise=alls=5:allf=t")
-    if plan.get("hook_zoom") or plan.get("ken_burns"):
-        # Gentle push-in over the opening second, then settle. zoompan keeps 1080x1920.
-        parts.append("zoompan=z='if(lte(on,30),1.08-0.08*on/30,1)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps=30")
+    # Hook zoom and Ken Burns are applied later by the motion engine, not zoompan.
     if plan.get("shake"):
         parts.append("crop=1060:1884:10+4*sin(n/3):18+3*cos(n/4),scale=1080:1920")
     transition = plan.get("transition") or "cut"
@@ -424,8 +426,12 @@ def studio_video_filters(plan: dict) -> str:
     return ",".join(parts)
 
 
-def apply_studio_polish(path: Path, plan: dict, duration: float) -> None:
-    """Second pass: grade, B-roll, logo, SFX. Failures leave the base render untouched."""
+def apply_studio_polish(path: Path, plan: dict, duration: float, words: list[dict] | None = None,
+                        emphasis: list[str] | None = None) -> None:
+    """Second pass: grade, motion, kinetic captions, B-roll, logo, SFX. Failures leave the base render untouched."""
+    from . import captions as captions_mod
+    from . import graphics
+    from . import sound
     from . import studio as studio_mod
 
     vf = studio_video_filters(plan)
@@ -469,19 +475,20 @@ def apply_studio_polish(path: Path, plan: dict, duration: float) -> None:
         last_v = "vlogo"
 
     sfx_events = []
-    if plan.get("sfx"):
-        for ev in plan.get("events") or []:
-            name = ev.get("sfx")
-            sp = studio_mod.sfx_path(name) if name else None
+    intensity = plan.get("sound_intensity") or ("subtle" if plan.get("sfx") else "off")
+    if plan.get("sfx") or intensity not in ("", "off", None):
+        scheduled = sound.schedule(plan.get("events") or [], intensity=intensity or "subtle")
+        for ev in scheduled:
+            sp = sound.sfx_file(ev["sfx"])
             if sp:
-                sfx_events.append((float(ev.get("t") or 0), sp))
+                sfx_events.append((float(ev["t"]), sp))
 
     info = probe(path)
     cmd = ["ffmpeg", "-y", *inputs]
     audio_maps = []
     if info.get("has_audio"):
         audio_maps.append("[0:a]")
-    for j, (at, sp) in enumerate(sfx_events[:8]):
+    for j, (at, sp) in enumerate(sfx_events[:16]):
         cmd += ["-i", str(sp)]
         idx = next_idx
         next_idx += 1
@@ -490,6 +497,7 @@ def apply_studio_polish(path: Path, plan: dict, duration: float) -> None:
         audio_maps.append(f"[sfx{j}]")
 
     if not filters and not sfx_events:
+        _apply_motion_and_captions(path, plan, duration, words or [], emphasis or [])
         return
 
     if filters:
@@ -504,7 +512,7 @@ def apply_studio_polish(path: Path, plan: dict, duration: float) -> None:
         last_v = "vout"
 
     if len(audio_maps) > 1:
-        filters.append("".join(audio_maps) + f"amix=inputs={len(audio_maps)}:duration=first:normalize=0[aout]")
+        filters.append("".join(audio_maps) + f"amix=inputs={len(audio_maps)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
         amap = "[aout]"
     elif audio_maps:
         amap = "0:a"
@@ -520,5 +528,44 @@ def apply_studio_polish(path: Path, plan: dict, duration: float) -> None:
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0 or not tmp.exists():
         tmp.unlink(missing_ok=True)
+        _apply_motion_and_captions(path, plan, duration, words or [], emphasis or [])
         return
     tmp.replace(path)
+    _apply_motion_and_captions(path, plan, duration, words or [], emphasis or [])
+
+
+def _apply_motion_and_captions(path: Path, plan: dict, duration: float, words: list[dict], emphasis: list[str]) -> None:
+    from . import captions as captions_mod
+    from . import graphics
+
+    punches = []
+    if plan.get("hook_zoom"):
+        punches.append({"t": 0.0, "zoom": 1.08, "duration": 0.36})
+    if plan.get("ken_burns"):
+        punches.append({"t": 0.0, "zoom": 1.06, "duration": max(0.8, duration)})
+    for ev in plan.get("events") or []:
+        if ev.get("type") == "zoom":
+            punches.append({"t": float(ev.get("t") or 0), "zoom": 1.12, "duration": 0.28})
+    style = plan.get("motion_style") or "spring"
+    if punches and style != "off":
+        moved = path.with_name(path.stem + ".motion.mp4")
+        try:
+            graphics.apply_zoom(path, moved, punches, style=style, blur=bool(plan.get("motion_blur", True)))
+            moved.replace(path)
+        except Exception:
+            moved.unlink(missing_ok=True)
+    if plan.get("kinetic_captions") and words:
+        overlay = path.with_name(path.stem + ".captions.mov")
+        composed = path.with_name(path.stem + ".kinetic.mp4")
+        try:
+            preset = plan.get("caption_preset") or "hormozi"
+            captions_mod.render_overlay(
+                words, duration, overlay, preset=preset, emphasis=emphasis,
+                highlight=bool(plan.get("highlight_box")),
+            )
+            graphics.overlay_rgba(path, overlay, composed)
+            composed.replace(path)
+        except Exception:
+            composed.unlink(missing_ok=True)
+        finally:
+            overlay.unlink(missing_ok=True)
