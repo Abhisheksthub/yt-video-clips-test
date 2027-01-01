@@ -96,6 +96,12 @@ def default_plan(hook: str = "") -> dict:
         "kinetic_captions": True,
         "highlight_box": False,
         "sound_intensity": "subtle",
+        "taste_preset": "",
+        "cutout": False,
+        "cutout_background": "grid",
+        "behind_text": "",
+        "broll_picker": True,
+        "export_format": "zip",
     })
     return base
 

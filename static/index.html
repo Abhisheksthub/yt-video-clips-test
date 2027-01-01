@@ -332,6 +332,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
           </div>
           <p class="hint">Reusing the reference audio needs the rights to that song. A different song re-fits the cut map to its beats and keeps the reference length.</p>
           <label class="check"><input type="checkbox" id="montageSmooth" checked><span>Smooth slow motion<small>Optical-flow interpolation when the clip frame rate is low. Turn off for a faster render.</small></span></label>
+          <label class="check"><input type="checkbox" id="montageSwap"><span>Beat-drop background swap<small>Cuts the person out on the drop, swaps the background, and adds a short impact shake. Skipped if segmentation is unavailable.</small></span></label>
           <div class="actions" style="margin-top:12px">
             <button type="button" class="big" id="montageGenerate">Generate</button>
             <button type="button" class="ghost hidden" id="montageArrange">Check clips and auto-arrange</button>
@@ -1014,6 +1015,7 @@ async function loadSaved() {
         ${status}
         <div class="actions">
           <a href="${esc(v.video_url)}" download="reel-${v.id}.mp4">Download MP4</a>
+          <a href="/api/saved/${esc(v.id)}/project">Download project</a>
           <button data-act="post" ${(!health.instagram || locked) ? "disabled" : ""}>${health.instagram ? "Post to Instagram" : "Connect Instagram to post"}</button>
           ${v.job_id && v.clip_id ? `<a href="#/edit/${v.job_id}/${v.clip_id}">Open in Edit Studio</a>` : ""}
           <button class="ghost" data-act="delete">Delete</button>
@@ -1926,7 +1928,7 @@ $("montageGenerate").onclick = async () => {
   try {
     await ensureMontage();
     await saveMontageClips();
-    await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({smooth_slowmo: $("montageSmooth").checked, vibe: $("montageVibe").value, length: +$("montageLen").value})});
+    await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({smooth_slowmo: $("montageSmooth").checked, beat_swap: $("montageSwap").checked, vibe: $("montageVibe").value, length: +$("montageLen").value})});
     await api("/api/montage/" + montageProject.id + "/generate", {method: "POST"});
     openMontage(montageProject.id);
   } catch (e) { $("montageErr").textContent = e.message; }

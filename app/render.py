@@ -433,6 +433,9 @@ def apply_studio_polish(path: Path, plan: dict, duration: float, words: list[dic
     from . import graphics
     from . import sound
     from . import studio as studio_mod
+    from . import taste
+    if plan.get("taste_preset"):
+        plan = taste.apply_taste(plan, plan.get("taste_preset"))
 
     vf = studio_video_filters(plan)
     inputs = ["-i", str(path)]
@@ -554,6 +557,16 @@ def _apply_motion_and_captions(path: Path, plan: dict, duration: float, words: l
             moved.replace(path)
         except Exception:
             moved.unlink(missing_ok=True)
+    if plan.get("cutout"):
+        from . import cutout
+        cut = path.with_name(path.stem + ".cutout.mp4")
+        try:
+            if cutout.composite_cutout(path, cut, plan.get("cutout_background") or "grid", plan.get("behind_text") or ""):
+                cut.replace(path)
+            else:
+                cut.unlink(missing_ok=True)
+        except Exception:
+            cut.unlink(missing_ok=True)
     if plan.get("kinetic_captions") and words:
         overlay = path.with_name(path.stem + ".captions.mov")
         composed = path.with_name(path.stem + ".kinetic.mp4")

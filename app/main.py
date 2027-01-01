@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import campaigns, downloader, ig_oauth, instagram, jobs, library, montage, montage_analyze, montage_render, montage_skill, pipeline, publishers, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload
+from . import campaigns, downloader, export_project, ig_oauth, instagram, jobs, library, montage, montage_analyze, montage_render, montage_skill, pipeline, publishers, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -656,6 +656,29 @@ def get_saved(saved_id: str):
     return _saved_or_404(saved_id)
 
 
+@app.get("/api/saved/{saved_id}/project")
+def download_saved_project(saved_id: str, format: str = "zip"):
+    item = _saved_or_404(saved_id)
+    video = library.video_path(saved_id)
+    if not video.is_file():
+        raise HTTPException(404, "Saved video file is missing")
+    folder = library.saved_dir() / f"{saved_id}-project"
+    folder.mkdir(parents=True, exist_ok=True)
+    duration = float(item.get("duration") or 1)
+    title = item.get("title") or "ReelForge"
+    export_project.write_fcpxml(video, folder / "project.fcpxml", duration, title)
+    export_project.write_otio(video, folder / "project.otio", duration, title)
+    if format == "fcpxml":
+        return FileResponse(folder / "project.fcpxml", filename=f"reel-{saved_id}.fcpxml")
+    if format == "otio":
+        return FileResponse(folder / "project.otio", filename=f"reel-{saved_id}.otio")
+    zipped = export_project.write_zip(video, folder / "project.zip", {
+        "project.fcpxml": folder / "project.fcpxml",
+        "project.otio": folder / "project.otio",
+    })
+    return FileResponse(zipped, filename=f"reel-{saved_id}-project.zip", media_type="application/zip")
+
+
 @app.patch("/api/saved/{saved_id}")
 def edit_saved(saved_id: str, edit: SavedEdit):
     _saved_or_404(saved_id)
@@ -1066,6 +1089,8 @@ async def patch_montage(project_id: str, request: Request):
         fields["wizard"] = str(body.get("wizard") or "reference")[:20]
     if "smooth_slowmo" in body:
         fields["smooth_slowmo"] = bool(body.get("smooth_slowmo"))
+    if "beat_swap" in body:
+        fields["beat_swap"] = bool(body.get("beat_swap"))
     if "clips" in body and isinstance(body["clips"], list):
         return montage.save_clips(project_id, body["clips"])
     if "reference" in body and isinstance(body["reference"], dict):

@@ -174,7 +174,13 @@ def _resolve_broll(job_id: str, clip_id: str, plan: dict) -> dict:
             resolved.append(entry)
             continue
         keyword = entry.get("keyword") or ""
-        hit = broll.search_pexels(keyword) if keyword else None
+        queries = broll.rank_queries(keyword) if plan.get("broll_picker", True) and keyword else ([keyword] if keyword else [])
+        hit = None
+        for query in queries:
+            hit = broll.search_pexels(query)
+            if hit:
+                entry["query"] = query
+                break
         if not hit:
             jobs.log(job_id, f"B-roll skipped for '{keyword or 'clip'}' (no upload and no Pexels result).")
             continue
