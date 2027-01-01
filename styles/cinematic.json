@@ -1,0 +1,11 @@
+{
+  "id": "cinematic",
+  "label": "Cinematic",
+  "pacing": {"beats_per_cut": 2, "min_shot": 0.6, "max_shot": 2.2, "drop_beats": 1},
+  "transitions": ["crossfade", "fade", "flash"],
+  "grade": {"contrast": 1.08, "saturation": 0.96, "warmth": 0.03, "brightness": 0.0, "vignette": 0.16, "grain": 0.02, "bw": false},
+  "text": {"enabled": true, "intro": true, "outro": true, "style": "serif-title"},
+  "sfx": "whoosh",
+  "speed_ramp": true,
+  "light_leak": false
+}

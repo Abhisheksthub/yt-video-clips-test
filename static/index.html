@@ -132,6 +132,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
       <a href="#/upload" data-route="upload">Upload Raw Video</a>
       <a href="#/edit" data-route="edit">Edit Studio</a>
       <a href="#/ugc" data-route="ugc">UGC Content</a>
+      <a href="#/montage" data-route="montage">Transition Reel</a>
       <a href="#/campaigns" data-route="campaigns">Campaigns</a>
       <a href="#/post" data-route="post">Post Content</a>
       <a href="#/saved" data-route="saved">Saved Videos</a>
@@ -253,11 +254,115 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
           <label class="check"><input type="checkbox" id="ugcAspect11"><span>Also render 1:1</span></label>
           <label class="check"><input type="checkbox" id="ugcAspect169"><span>Also render 16:9</span></label>
           <label class="check"><input type="checkbox" id="ugcCta" checked><span>CTA end card</span></label>
+          <div class="bar" style="margin-top:12px"><i id="ugcBar" style="width:0"></i></div>
           <button type="button" class="big" id="ugcRender">Assemble ad</button>
           <div id="ugcPreview" class="hidden" style="margin-top:14px">
             <video id="ugcPlayer" controls playsinline style="width:100%;max-width:320px;background:#000;border-radius:12px"></video>
             <p class="hint"><a href="#/saved">Saved ✓ — view in Saved Videos</a> · <a href="#" id="ugcEditLink">Open in Edit Studio</a></p>
           </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-montage">
+        <h1>Transition Reel</h1>
+        <p class="lead">Drop all your clips and a song to build a reel. A reference is optional: with one, the edit follows that skill; without one, a vibe preset and the song beats set the cuts.</p>
+        <p class="hint" id="montageEngine"></p>
+        <div class="card">
+          <h2>1 · Reference</h2>
+          <label>Title</label><input type="text" id="montageTitle" maxlength="120" placeholder="Weekend montage">
+          <label style="margin-top:12px">Reference reel (optional)</label>
+          <input type="file" id="montageRefFile" accept="video/mp4,video/quicktime,video/webm,.mkv">
+          <div class="row">
+            <div><label for="montageRefUrl">Or a YouTube / Instagram URL</label><input type="text" id="montageRefUrl" placeholder="https://"></div>
+            <div><label for="montageAspect">Aspect</label><select id="montageAspect"><option>9:16</option><option>1:1</option><option>16:9</option></select></div>
+          </div>
+          <div class="actions" style="margin-top:12px">
+            <button type="button" id="montageAnalyze">Analyze reference</button>
+            <button type="button" class="ghost" id="montageSkipRef">Continue without a reference</button>
+            <button type="button" class="ghost" id="montageNew">New reel</button>
+          </div>
+          <div class="err" id="montageErr"></div>
+          <div class="msg" id="montageMsg"></div>
+          <p class="hint" id="montageRefSummary"></p>
+        </div>
+        <div class="card" id="montageProgressCard">
+          <h2 id="montageProgressTitle">Progress</h2>
+          <div class="steps" id="montageSteps"></div>
+          <div class="bar"><i id="montageBar" style="width:0"></i></div>
+          <div class="msg" id="montageProgressMsg">Idle</div>
+          <div class="err" id="montageProgressErr"></div>
+          <button type="button" class="ghost hidden" id="montageCancel">Cancel</button>
+        </div>
+        <div class="card hidden" id="montageSkillCard">
+          <h2>2 · Reel skill</h2>
+          <p class="hint" id="montageSkillSummary"></p>
+          <p class="hint" id="montageAnalysisNotice"></p>
+          <p class="hint">Reference cut markers</p>
+          <div id="montageCutTimeline" style="height:28px;position:relative;background:#1a1a25;border-radius:8px;margin:6px 0 10px"></div>
+          <div class="row">
+            <div><label for="montageSkillName">Skill name</label><input type="text" id="montageSkillName" maxlength="80"></div>
+            <div><label>&nbsp;</label><button type="button" id="montageSaveSkill">Save skill</button></div>
+          </div>
+          <div id="montageSkillSlots"></div>
+        </div>
+        <div class="card">
+          <h2>Skills library</h2>
+          <div class="hist" id="montageSkillLib"></div>
+        </div>
+        <div class="card hidden" id="montageClipsCard">
+          <h2>3 · Upload clips in slot order</h2>
+          <ol id="montageShotList"></ol>
+          <div id="montageSlotDrops"></div>
+          <div class="drop" id="montageDrop">
+            <strong>Drop all your clips here (select multiple)</strong>
+            <small>Videos or photos. You can drop many files at once.</small>
+          </div>
+          <input type="file" id="montageClips" accept="video/mp4,video/quicktime,video/webm,.mkv,.m4v,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple class="hidden">
+          <div class="actions" style="margin-top:10px">
+            <button type="button" class="ghost" id="montageAddMore">Add more clips</button>
+          </div>
+          <p class="hint" id="montageClipCount">0 clips</p>
+          <div id="montageUploadProgress"></div>
+          <div id="montageClipList"></div>
+          <div class="row">
+            <div><label for="montageSong">Song</label><select id="montageSong"><option value="">Reference audio or pick a track</option></select></div>
+            <div><label>Or upload a song</label><input type="file" id="montageSongFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg"></div>
+            <div><label for="montageVibe">Vibe, if there is no reference</label><select id="montageVibe"></select></div>
+            <div><label for="montageLen">Length, if there is no reference</label><select id="montageLen"><option value="0">Auto from song</option><option>10</option><option selected>15</option><option>30</option><option>60</option></select></div>
+          </div>
+          <p class="hint">Reusing the reference audio needs the rights to that song. A different song re-fits the cut map to its beats and keeps the reference length.</p>
+          <label class="check"><input type="checkbox" id="montageSmooth" checked><span>Smooth slow motion<small>Optical-flow interpolation when the clip frame rate is low. Turn off for a faster render.</small></span></label>
+          <div class="actions" style="margin-top:12px">
+            <button type="button" class="big" id="montageGenerate">Generate</button>
+            <button type="button" class="ghost hidden" id="montageArrange">Check clips and auto-arrange</button>
+            <button type="button" class="ghost hidden" id="montagePlan">Build edit from clips and song</button>
+          </div>
+          <div id="montageArrangeNotes" class="hint"></div>
+        </div>
+        <div class="card hidden" id="montageTimelineCard">
+          <h2>Timeline tweaks</h2>
+          <p class="hint" id="montagePlanNote"></p>
+          <canvas id="montageWave" width="960" height="90" style="width:100%;background:#101018;border-radius:10px"></canvas>
+          <div id="montageTimeline"></div>
+          <button type="button" class="ghost" id="montageRegen" style="margin-top:10px">Regenerate cuts</button>
+          <button type="button" class="big" id="montageRender">Render reel</button>
+          <div id="montagePreview" class="hidden" style="margin-top:14px">
+            <div class="row">
+              <div><label>Current</label><video id="montagePlayer" controls playsinline style="width:100%;max-width:280px;background:#000;border-radius:12px"></video></div>
+              <div id="montagePrevWrap" class="hidden"><label>Previous</label><video id="montagePrev" controls playsinline style="width:100%;max-width:280px;background:#000;border-radius:12px"></video></div>
+            </div>
+            <p class="hint">
+              <a href="#/saved">Saved ✓ — view in Saved Videos</a> ·
+              <a href="#" id="montageEditLink">Open in Edit Studio</a> ·
+              <a href="#" id="montagePostLink">Post Content</a> ·
+              <a id="montageMlt" href="#">Download .mlt</a> ·
+              <a id="montageKdenlive" href="#">Download .kdenlive</a>
+            </p>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Past transition reels</h2>
+          <div class="hist" id="montageList"></div>
         </div>
       </section>
 
@@ -361,6 +466,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);max-height:200px;over
               <option value="raw_highlights">Highlight Clips</option>
               <option value="edit_studio">Edit Studio</option>
               <option value="ugc">UGC Content</option>
+              <option value="transition_reel">Transition Reel</option>
             </select>
           </div>
           <div class="grid" id="savedGrid"><small style="color:var(--muted)">Nothing saved yet.</small></div>
@@ -442,7 +548,7 @@ const $ = id => document.getElementById(id);
 const YT_STAGES = [["download","Download"],["transcribe","Transcribe"],["research","Trend research"],["select","Pick clips"],["render","Render"],["ready","Ready"]];
 const UP_STAGES = [["upload","Upload"],["transcribe","Transcribe"],["research","Trend research"],["select","Prepare"],["render","Render"],["ready","Ready"]];
 const ALLOWED = [".mp4",".mov",".mkv",".webm",".m4v"];
-const SOURCE_LABEL = {youtube:"YouTube URL", raw_full:"Full Reel Edit", raw_highlights:"Highlight Clips", edit_studio:"Edit Studio", ugc:"UGC Ad"};
+const SOURCE_LABEL = {youtube:"YouTube URL", raw_full:"Full Reel Edit", raw_highlights:"Highlight Clips", edit_studio:"Edit Studio", ugc:"UGC Ad", transition_reel:"Transition Reel"};
 let health = {}, currentJob = null, timer = null, lastSig = "";
 let sourceMode = "youtube", editMode = "full", pickedFile = null, savedTimer = null;
 
@@ -474,7 +580,7 @@ function musicOptions(selected) {
 function parseRoute() {
   const raw = (location.hash || "#/youtube").replace(/^#\/?/, "");
   const parts = raw.split("/").filter(Boolean);
-  const view = ["youtube","upload","edit","ugc","campaigns","post","saved"].includes(parts[0]) ? parts[0] : "youtube";
+  const view = ["youtube","upload","edit","ugc","montage","campaigns","post","saved"].includes(parts[0]) ? parts[0] : "youtube";
   return {view, job: parts[1] || "", clip: parts[2] || ""};
 }
 
@@ -508,6 +614,7 @@ function route() {
   if (r.view === "edit") loadEditables().catch(() => {});
   if (r.view === "saved") loadSaved().catch(() => {});
   if (r.view === "ugc") loadUgc().catch(() => {});
+  if (r.view === "montage") loadMontage().catch(() => {});
   if (r.view === "campaigns") loadCampaigns().catch(() => {});
   if (r.view === "post") loadPost().catch(() => {});
   if (r.view === "saved") loadStorage().catch(() => {});
@@ -1013,9 +1120,12 @@ async function openUgc(id) {
     $("ugcPlayer").src = `/api/ugc/${ugcProject.id}/ad.mp4?aspect=9:16&t=` + Date.now();
     $("ugcEditLink").href = ugcProject.job_id && ugcProject.clip_id ? `/edit/${ugcProject.job_id}/${ugcProject.clip_id}` : "#/edit";
   }
+  const ugcProg = ugcProject.progress || {};
+  if ($("ugcBar")) $("ugcBar").style.width = (ugcProg.percent || (ugcProject.status === "ready" ? 100 : 0)) + "%";
   if (ugcProject.status === "rendering") {
+    $("ugcMsg").textContent = (ugcProg.message || "Assembling") + " · " + (ugcProg.percent || 0) + "%";
     clearTimeout(ugcPoll);
-    ugcPoll = setTimeout(() => openUgc(id).catch(() => {}), 1500);
+    ugcPoll = setTimeout(() => openUgc(id).catch(() => {}), 800);
   }
 }
 
@@ -1463,6 +1573,409 @@ $("postNow").onclick = async () => {
   } catch (e) { $("postErr").textContent = e.message; }
   $("postNow").disabled = false;
 };
+
+let montageProject = null, montagePoll = null;
+function montageSettings() {
+  return {
+    title: $("montageTitle").value.trim() || "Transition reel",
+    aspect: $("montageAspect").value || "9:16",
+    vibe: $("montageVibe").value || "clean-luxury",
+    length: +($("montageLen") && $("montageLen").value || 15)
+  };
+}
+async function ensureMontage() {
+  if (!montageProject) montageProject = await api("/api/montage", {method: "POST", body: JSON.stringify({title: $("montageTitle").value.trim()})});
+  montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify(montageSettings())});
+  return montageProject;
+}
+function drawMontageWave(project) {
+  const canvas = $("montageWave");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const energy = (project.beats && project.beats.energy) || [];
+  const beats = (project.beats && project.beats.beats) || [];
+  const end = Math.max(1, ...((project.timeline || []).map(s => s.end)), ...(beats.slice(-1)));
+  ctx.fillStyle = "#ff5c8a";
+  energy.forEach(p => {
+    const x = (p.t / end) * canvas.width;
+    const h = Math.max(2, p.v * 70);
+    ctx.fillRect(x, canvas.height - h, 2, h);
+  });
+  ctx.strokeStyle = "#ffb347";
+  beats.forEach(t => {
+    const x = (t / end) * canvas.width;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+  });
+  ctx.fillStyle = "#fff";
+  (project.timeline || []).forEach(slot => {
+    const x = (slot.start / end) * canvas.width;
+    ctx.fillRect(x, 0, 2, 16);
+  });
+}
+function renderMontage(project) {
+  montageProject = project;
+  $("montageTitle").value = project.title || "";
+  $("montageAspect").value = project.aspect || "9:16";
+  const skill = project.skill || {};
+  const hasSkill = !!(skill.slots || []).length;
+  $("montageSkillCard").classList.toggle("hidden", !hasSkill);
+  $("montageClipsCard").classList.toggle("hidden", !(project.skill_saved || project.wizard === "clips" || project.wizard === "plain"));
+  $("montageAnalysisNotice").textContent = project.analysis_notice || "";
+  $("montagePlanNote").textContent = project.plan_note || "";
+  const prog = project.progress || {};
+  $("montageBar").style.width = (prog.percent || 0) + "%";
+  $("montageProgressMsg").textContent = `${prog.message || "Idle"} · ${prog.percent || 0}% · ${prog.elapsed || 0}s` + (prog.eta ? ` · about ${Math.round(prog.eta)}s left` : "");
+  $("montageProgressErr").textContent = prog.error || "";
+  $("montageCancel").classList.toggle("hidden", !["rendering", "generating", "analyzing"].includes(project.status));
+  const length = Number(skill.length || project.length || 1);
+  $("montageCutTimeline").innerHTML = (skill.slots || []).map(s => {
+    const conf = s.confidence == null ? "" : ` · confidence ${Number(s.confidence).toFixed(2)}`;
+    return `<i title="Slot ${s.n} · ${Number(s.start).toFixed(2)}s${conf}" style="position:absolute;left:${(Number(s.start) / length) * 100}%;top:0;width:3px;height:28px;background:#ffb347"></i><small style="position:absolute;left:calc(${(Number(s.start) / length) * 100}% + 4px);top:6px;color:#f3f3f8">${s.n}</small>`;
+  }).join("");
+  $("montageSkillSlots").innerHTML = (skill.slots || []).map((s, i) => `<div class="scene">
+    <div class="why"><b>Slot ${s.n}</b> · ${Number(s.start).toFixed(2)}s · ${esc(s.description || "")}</div>
+    <label>Duration</label><input type="number" data-slot-dur="${i}" step="0.1" value="${s.duration}">
+    <div class="actions" style="margin-top:8px">
+      <button type="button" class="ghost" data-slotedit="merge" data-i="${i}">Merge with next</button>
+      <button type="button" class="ghost" data-slotedit="split" data-i="${i}">Split</button>
+      <button type="button" class="ghost" data-slotedit="delete" data-i="${i}">Delete</button>
+      <button type="button" class="ghost" data-slotedit="duration" data-i="${i}">Save duration</button>
+    </div>
+  </div>`).join("");
+  const slotsNeeded = (skill.slots || []).length;
+  const clipCount = (project.clips || []).length;
+  $("montageClipCount").textContent = slotsNeeded
+    ? `${clipCount} clip${clipCount === 1 ? "" : "s"} · skill needs ${slotsNeeded}`
+    : `${clipCount} clip${clipCount === 1 ? "" : "s"} · no skill yet, slots will follow the song`;
+  $("montageSkillName").value = skill.name || project.title || "";
+  $("montageSkillSummary").textContent = skill.summary || "";
+  $("montageShotList").innerHTML = (project.shot_list || []).map(line => `<li>${esc(line)}</li>`).join("");
+  $("montageArrangeNotes").innerHTML = (project.arrange_notes || []).map(line => `<div>${esc(line)}</div>`).join("");
+  $("montageClipList").innerHTML = (project.clips || []).map((c, i) => `<div class="scene" draggable="true" data-mclip="${c.id}">
+    <div class="why"><b>${i + 1} · ${esc(c.name)}</b> · ${c.kind === "image" ? "photo" : Number(c.duration || 0).toFixed(1) + "s"} · drag to reorder</div>
+    <img alt="" src="/api/montage/${project.id}/clips/${c.id}/thumb" style="max-height:120px">
+    <div class="row">
+      <div><label>Trim in</label><input type="number" data-mf="trim_in" step="0.1" value="${c.trim_in || 0}"></div>
+      <div><label>Trim out</label><input type="number" data-mf="trim_out" step="0.1" value="${c.trim_out || c.duration || 0}"></div>
+      <div><label>Favorite moment</label><input type="number" data-mf="favorite" step="0.1" value="${c.favorite ?? ""}"></div>
+    </div>
+    <div class="actions" style="margin-top:8px">
+      <button type="button" class="ghost" data-mact="up">Move up</button>
+      <button type="button" class="ghost" data-mact="down">Move down</button>
+      <button type="button" class="ghost" data-mact="remove">Remove</button>
+    </div>
+  </div>`).join("");
+  const summary = project.reference_style && project.reference_style.summary;
+  $("montageRefSummary").textContent = summary ? "Reference style: " + summary : (project.beats && project.beats.bpm ? `Song ${project.beats.bpm} BPM` : "");
+  const timeline = project.timeline || [];
+  $("montageTimelineCard").classList.toggle("hidden", project.status !== "ready" && project.wizard !== "timeline");
+  $("montageTimeline").innerHTML = timeline.map((slot, i) => {
+    const clip = (project.clips || []).find(c => c.id === slot.clip_id) || {};
+    const options = (project.clips || []).map(c => `<option value="${c.id}"${c.id === slot.clip_id ? " selected" : ""}>${esc(c.name)}</option>`).join("");
+    return `<div class="scene" data-slot="${slot.id}">
+      <div class="why"><b>Cut ${i + 1}</b> · ${slot.start.toFixed(2)}s – ${slot.end.toFixed(2)}s · ${esc(clip.name || "")}</div>
+      <img alt="" src="/api/montage/${project.id}/clips/${slot.clip_id}/thumb" style="max-height:90px">
+      <div class="row">
+        <div><label>Clip</label><select data-slotf="clip_id">${options}</select></div>
+        <div><label>Transition</label><select data-slotf="transition">${["crossfade","flash","fade","whip","zoom","glitch","lightleak","spin","hard"].map(t => `<option${t === slot.transition ? " selected" : ""}>${t}</option>`).join("")}</select></div>
+        <div><label>In-point</label><input type="number" data-slotf="in" step="0.1" value="${slot.in}"></div>
+        <div><label>Speed</label><input type="number" data-slotf="speed" min="0.25" max="4" step="0.05" value="${slot.speed ?? 1}"></div>
+        <div><label>Ramp in</label><input type="number" data-slotf="ramp_in" min="0.25" max="4" step="0.05" value="${slot.ramp_in ?? slot.speed ?? 1}"></div>
+        <div><label>Ramp out</label><input type="number" data-slotf="ramp_out" min="0.25" max="4" step="0.05" value="${slot.ramp_out ?? slot.speed ?? 1}"></div>
+      </div>
+      <label class="check"><input type="checkbox" data-slotf="reverse"${slot.reverse ? " checked" : ""}><span>Reverse</span></label>
+      <label class="check"><input type="checkbox" data-slotf="freeze"${slot.freeze ? " checked" : ""}><span>Freeze frame</span></label>
+      <div class="actions" style="margin-top:8px">
+        <button type="button" class="ghost" data-slotact="earlier">Shift cut earlier</button>
+        <button type="button" class="ghost" data-slotact="later">Shift cut later</button>
+        <button type="button" class="ghost" data-slotact="apply">Apply slot</button>
+      </div>
+    </div>`;
+  }).join("");
+  if (timeline.length) drawMontageWave(project);
+  $("montageMsg").textContent = project.message || "";
+  $("montageErr").textContent = project.error || "";
+  if (project.status === "ready") {
+    $("montagePreview").classList.remove("hidden");
+    $("montagePlayer").src = `/api/montage/${project.id}/reel.mp4?t=` + Date.now();
+    $("montagePrevWrap").classList.toggle("hidden", !project.previous_render);
+    if (project.previous_render) $("montagePrev").src = `/api/montage/${project.id}/reel.mp4?previous=1&t=` + Date.now();
+    $("montageEditLink").href = project.job_id && project.clip_id ? `/edit/${project.job_id}/${project.clip_id}` : "#/edit";
+    $("montagePostLink").href = "#/post";
+    $("montageMlt").href = `/api/montage/${project.id}/project.mlt`;
+    $("montageKdenlive").href = `/api/montage/${project.id}/project.kdenlive`;
+  }
+  if (["rendering", "generating", "analyzing"].includes(project.status)) {
+    clearTimeout(montagePoll);
+    montagePoll = setTimeout(() => openMontage(project.id).catch(() => {}), 700);
+  }
+}
+async function loadMontage() {
+  const data = await api("/api/montage");
+  $("montageEngine").textContent = data.melt ? "MLT melt is installed. Renders use the Shotcut engine." : "melt is not installed. Renders use FFmpeg. Install MLT with brew install mlt or sudo apt install melt.";
+  const tracks = (health && health.music_tracks) || [];
+  $("montageSong").innerHTML = '<option value="">Reference audio or pick a track</option>' + tracks.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  $("montageVibe").innerHTML = (data.styles || []).map(s => `<option value="${esc(s.id)}">${esc(s.label || s.id)}</option>`).join("");
+  if ([...$("montageVibe").options].some(o => o.value === "clean-luxury")) $("montageVibe").value = "clean-luxury";
+  $("montageList").innerHTML = (data.projects || []).map(p => `<button type="button" data-montage="${p.id}"><span>${esc(p.title)}</span><small>${esc(p.status)} · ${p.clips} clips</small></button>`).join("") || '<small style="color:var(--muted)">No transition reels yet.</small>';
+  loadSkillLib().catch(() => {});
+  if (montageProject) await openMontage(montageProject.id);
+}
+async function openMontage(id) {
+  renderMontage(await api("/api/montage/" + id));
+}
+async function saveMontageClips() {
+  if (!montageProject) return;
+  const clips = [...document.querySelectorAll("#montageClipList [data-mclip]")].map(card => ({
+    id: card.dataset.mclip,
+    trim_in: +card.querySelector('[data-mf="trim_in"]').value,
+    trim_out: +card.querySelector('[data-mf="trim_out"]').value,
+    favorite: card.querySelector('[data-mf="favorite"]').value
+  }));
+  montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({clips})});
+}
+function uploadMontageFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/montage/" + montageProject.id + "/clips");
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (err) {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error(data.detail || "Clip upload failed"));
+    };
+    xhr.onerror = () => reject(new Error("Clip upload failed"));
+    const form = new FormData();
+    form.append("file", file);
+    xhr.send(form);
+  });
+}
+async function uploadMontageFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  $("montageErr").textContent = "";
+  await ensureMontage();
+  const progress = $("montageUploadProgress");
+  progress.innerHTML = files.map((f, i) => `<div class="hint" data-up="${i}">${esc(f.name)} · 0%</div>`).join("");
+  let next = 0;
+  async function worker() {
+    while (next < files.length) {
+      const i = next++;
+      const file = files[i];
+      const row = progress.querySelector(`[data-up="${i}"]`);
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          montageProject = await uploadMontageFile(file, p => { row.textContent = `${file.name} · ${Math.round(p * 100)}%`; });
+          row.textContent = `${file.name} · uploaded`;
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
+          row.textContent = `${file.name} · retry ${attempt}`;
+        }
+      }
+      if (lastErr) throw lastErr;
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  montageProject = await api("/api/montage/" + montageProject.id);
+  renderMontage(montageProject);
+}
+$("montageDrop").onclick = () => $("montageClips").click();
+$("montageAddMore").onclick = () => $("montageClips").click();
+$("montageDrop").ondragover = e => { e.preventDefault(); $("montageDrop").classList.add("over"); };
+$("montageDrop").ondragleave = () => $("montageDrop").classList.remove("over");
+$("montageDrop").ondrop = e => {
+  e.preventDefault();
+  $("montageDrop").classList.remove("over");
+  uploadMontageFiles(e.dataTransfer.files).catch(err => { $("montageErr").textContent = err.message; });
+};
+$("montageClips").onchange = async () => {
+  try {
+    await uploadMontageFiles($("montageClips").files);
+    $("montageClips").value = "";
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montagePlan").onclick = async () => {
+  $("montageErr").textContent = "";
+  try {
+    await ensureMontage();
+    await saveMontageClips();
+    montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify(montageSettings())});
+    montageProject = await api("/api/montage/" + montageProject.id + "/plan", {method: "POST"});
+    renderMontage(montageProject);
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageSong").onchange = async () => {
+  if (!$("montageSong").value) return;
+  try { await ensureMontage(); montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({song_track: $("montageSong").value})}); renderMontage(montageProject); }
+  catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageSongFile").onchange = async () => {
+  const file = $("montageSongFile").files[0]; if (!file) return;
+  try {
+    await ensureMontage();
+    const form = new FormData(); form.append("file", file);
+    const res = await fetch("/api/montage/" + montageProject.id + "/song", {method: "POST", body: form});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Song upload failed");
+    renderMontage(data);
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageRefFile").onchange = async () => {
+  const file = $("montageRefFile").files[0]; if (!file) return;
+  try {
+    await ensureMontage();
+    const form = new FormData(); form.append("file", file);
+    const res = await fetch("/api/montage/" + montageProject.id + "/reference", {method: "POST", body: form});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Reference upload failed");
+    renderMontage(data);
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageAnalyze").onclick = async () => {
+  $("montageErr").textContent = "";
+  try {
+    await ensureMontage();
+    await saveMontageClips();
+    if ($("montageRefUrl").value.trim()) {
+      montageProject = await api("/api/montage/" + montageProject.id + "/reference-url", {method: "POST", body: JSON.stringify({url: $("montageRefUrl").value.trim()})});
+    }
+    montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify(montageSettings())});
+    montageProject = await api("/api/montage/" + montageProject.id + "/analyze", {method: "POST"});
+    renderMontage(montageProject);
+    loadSkillLib();
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageClipList").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-mact]"); if (!btn || !montageProject) return;
+  const card = btn.closest("[data-mclip]");
+  const ids = (montageProject.clips || []).map(c => c.id);
+  const i = ids.indexOf(card.dataset.mclip);
+  if (btn.dataset.mact === "remove") {
+    montageProject = await api("/api/montage/" + montageProject.id + "/clips/" + card.dataset.mclip, {method: "DELETE"});
+    renderMontage(montageProject);
+    return;
+  }
+  const j = btn.dataset.mact === "up" ? i - 1 : i + 1;
+  if (j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  const clips = ids.map(id => (montageProject.clips || []).find(c => c.id === id));
+  montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({clips})});
+  renderMontage(montageProject);
+});
+let montageDragId = "";
+$("montageClipList").addEventListener("dragstart", e => {
+  const card = e.target.closest("[data-mclip]");
+  montageDragId = card ? card.dataset.mclip : "";
+});
+$("montageClipList").addEventListener("dragover", e => { e.preventDefault(); });
+$("montageClipList").addEventListener("drop", async e => {
+  e.preventDefault();
+  const card = e.target.closest("[data-mclip]");
+  if (!card || !montageDragId || !montageProject) return;
+  const ids = (montageProject.clips || []).map(c => c.id);
+  const from = ids.indexOf(montageDragId);
+  const to = ids.indexOf(card.dataset.mclip);
+  if (from < 0 || to < 0 || from === to) return;
+  ids.splice(to, 0, ids.splice(from, 1)[0]);
+  const clips = ids.map(id => (montageProject.clips || []).find(c => c.id === id));
+  montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({clips})});
+  renderMontage(montageProject);
+});
+$("montageTimeline").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-slotact]"); if (!btn || !montageProject) return;
+  const card = btn.closest("[data-slot]");
+  const body = {
+    clip_id: card.querySelector('[data-slotf="clip_id"]').value,
+    transition: card.querySelector('[data-slotf="transition"]').value,
+    in: +card.querySelector('[data-slotf="in"]').value,
+    speed: +card.querySelector('[data-slotf="speed"]').value,
+    ramp_in: +card.querySelector('[data-slotf="ramp_in"]').value,
+    ramp_out: +card.querySelector('[data-slotf="ramp_out"]').value,
+    reverse: card.querySelector('[data-slotf="reverse"]').checked,
+    freeze: card.querySelector('[data-slotf="freeze"]').checked
+  };
+  if (btn.dataset.slotact === "earlier") body.shift = -0.1;
+  if (btn.dataset.slotact === "later") body.shift = 0.1;
+  montageProject = await api("/api/montage/" + montageProject.id + "/timeline/" + card.dataset.slot, {method: "PATCH", body: JSON.stringify(body)});
+  renderMontage(montageProject);
+});
+async function loadSkillLib() {
+  const data = await api("/api/reel-skills");
+  $("montageSkillLib").innerHTML = (data.skills || []).map(s =>
+    `<button type="button" data-skill="${s.id}"><span>${esc(s.name)}</span><small>${s.slots} slots · ${s.length}s</small></button>`
+  ).join("") || '<small style="color:var(--muted)">No saved skills yet.</small>';
+}
+$("montageSaveSkill").onclick = async () => {
+  if (!montageProject) return;
+  await api("/api/reel-skills", {method: "POST", body: JSON.stringify({project_id: montageProject.id, name: $("montageSkillName").value.trim()})});
+  montageProject = await api("/api/montage/" + montageProject.id);
+  renderMontage(montageProject);
+  loadSkillLib();
+};
+$("montageSkipRef").onclick = async () => {
+  await ensureMontage();
+  montageProject = await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({wizard: "plain"})});
+  renderMontage(montageProject);
+};
+$("montageGenerate").onclick = async () => {
+  $("montageErr").textContent = "";
+  try {
+    await ensureMontage();
+    await saveMontageClips();
+    await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({smooth_slowmo: $("montageSmooth").checked, vibe: $("montageVibe").value, length: +$("montageLen").value})});
+    await api("/api/montage/" + montageProject.id + "/generate", {method: "POST"});
+    openMontage(montageProject.id);
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageCancel").onclick = async () => {
+  if (!montageProject) return;
+  montageProject = await api("/api/montage/" + montageProject.id + "/cancel", {method: "POST"});
+  renderMontage(montageProject);
+};
+$("montageSkillSlots").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-slotedit]"); if (!btn || !montageProject) return;
+  const i = +btn.dataset.i;
+  const body = {action: btn.dataset.slotedit, index: i};
+  if (btn.dataset.slotedit === "duration") body.duration = +document.querySelector(`[data-slot-dur="${i}"]`).value;
+  montageProject = await api("/api/montage/" + montageProject.id + "/slots", {method: "POST", body: JSON.stringify(body)});
+  renderMontage(montageProject);
+});
+$("montageSkillLib").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-skill]"); if (!btn) return;
+  await ensureMontage();
+  montageProject = await api("/api/montage/" + montageProject.id + "/skill/" + btn.dataset.skill, {method: "POST"});
+  renderMontage(montageProject);
+});
+$("montageArrange").onclick = async () => {
+  $("montageErr").textContent = "";
+  try {
+    montageProject = await api("/api/montage/" + montageProject.id + "/arrange", {method: "POST"});
+    renderMontage(montageProject);
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageRegen").onclick = async () => {
+  if (!montageProject) return;
+  montageProject = await api("/api/montage/" + montageProject.id + "/plan", {method: "POST"});
+  renderMontage(montageProject);
+};
+$("montageRender").onclick = async () => {
+  if (!montageProject) return;
+  try {
+    await api("/api/montage/" + montageProject.id, {method: "PATCH", body: JSON.stringify({smooth_slowmo: $("montageSmooth").checked})});
+    await api("/api/montage/" + montageProject.id + "/render", {method: "POST"});
+    $("montageMsg").textContent = "Rendering…";
+    openMontage(montageProject.id);
+  } catch (e) { $("montageErr").textContent = e.message; }
+};
+$("montageNew").onclick = () => { montageProject = null; $("montageClipList").innerHTML = ""; $("montageTimeline").innerHTML = ""; $("montageTimelineCard").classList.add("hidden"); $("montagePreview").classList.add("hidden"); $("montageMsg").textContent = ""; };
+$("montageList").addEventListener("click", e => {
+  const btn = e.target.closest("[data-montage]");
+  if (btn) openMontage(btn.dataset.montage).catch(err => { $("montageErr").textContent = err.message; });
+});
 
 route();
 loadHealth().catch(() => {});

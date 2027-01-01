@@ -14,7 +14,7 @@ from . import jobs, storage
 
 _lock = threading.RLock()
 ID_RE = re.compile(r"^[0-9a-f]{12}$")
-SOURCE_TYPES = ("youtube", "raw_full", "raw_highlights", "edit_studio", "ugc")
+SOURCE_TYPES = ("youtube", "raw_full", "raw_highlights", "edit_studio", "ugc", "transition_reel")
 
 
 def saved_dir() -> Path:
@@ -62,6 +62,8 @@ def _write(items: list[dict]) -> None:
 def source_type_for(job: dict, studio: bool = False) -> str:
     if job.get("source") == "ugc":
         return "ugc"
+    if job.get("source") == "montage":
+        return "transition_reel"
     if studio:
         return "edit_studio"
     if job.get("source") == "upload":

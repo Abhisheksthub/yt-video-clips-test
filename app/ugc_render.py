@@ -111,7 +111,8 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
     folder = ugc.project_dir(project_id)
     work = folder / "render"
     work.mkdir(parents=True, exist_ok=True)
-    ugc.update(project_id, status="rendering", message="Preparing voiceover…", error="")
+    ugc.update(project_id, status="rendering", message="Preparing voiceover…", error="",
+               progress={"stage": "voiceover", "percent": 10, "message": "Preparing voiceover"})
     tone = (project.get("brief") or {}).get("tone") or "friendly"
     for scene in scenes:
         scene["tone"] = tone
@@ -150,7 +151,7 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
     ugc.update(project_id, scenes=[{k: s.get(k) for k in
                                     ("id", "beat", "line", "on_screen", "visual", "asset", "asset_kind", "audio", "duration")}
                                    | {"duration": s["duration"]} for s in timed],
-               message="Rendering scenes…")
+               message="Rendering scenes…", progress={"stage": "scenes", "percent": 45, "message": "Rendering scenes"})
 
     renders = {}
     primary = None
@@ -269,4 +270,4 @@ def assemble(project_id: str, aspects: list[str] | None = None) -> dict:
     saved = library.upsert_from_clip(jobs.get_job(job["id"]), jobs.get_job(job["id"])["clips"][0])
     return ugc.update(project_id, status="ready", message="Ad saved to Saved Videos", renders=renders,
                       job_id=job["id"], clip_id=clip_id, saved_id=(saved or {}).get("id") or "",
-                      aspects=aspects)
+                      aspects=aspects, progress={"stage": "saving", "percent": 100, "message": "Ad saved"})

@@ -194,7 +194,7 @@ def render_one(job_id: str, clip_id: str, plan: dict | None = None, use_studio: 
     job = jobs.get_job(job_id)
     clip = next(c for c in job["clips"] if c["id"] == clip_id)
     wd = jobs.job_dir(job_id)
-    jobs.update_clip(job_id, clip_id, status="rendering", error="")
+    jobs.update_clip(job_id, clip_id, status="rendering", error="", progress=15, stage="rendering")
     try:
         transcript = json.loads((wd / "transcript.json").read_text(encoding="utf-8"))
         words = render.clip_words(transcript["segments"], clip["start"], clip["end"])
@@ -215,7 +215,7 @@ def render_one(job_id: str, clip_id: str, plan: dict | None = None, use_studio: 
             out.replace(prev)
         res = render.render_clip(src, out, clip["start"], clip["end"],
                                  words, hook, opts.get("reframe", "smart"), edit, music, studio_plan)
-        jobs.update_clip(job_id, clip_id, status="ready", video=True, duration=res["duration"],
+        jobs.update_clip(job_id, clip_id, status="ready", video=True, duration=res["duration"], progress=100, stage="ready",
                          studio=bool(studio_plan),
                          edit={"shots": res["shots"], "cut_seconds": res["cuts"], "music": music.name if music else ""})
         job = jobs.get_job(job_id)

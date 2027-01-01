@@ -1,0 +1,11 @@
+{
+  "id": "vibrant-travel",
+  "label": "Vibrant travel",
+  "pacing": {"beats_per_cut": 1, "min_shot": 0.35, "max_shot": 1.2, "drop_beats": 1},
+  "transitions": ["whip", "zoom", "flash", "spin"],
+  "grade": {"contrast": 1.14, "saturation": 1.28, "warmth": 0.06, "brightness": 0.02, "vignette": 0.12, "grain": 0.02, "bw": false},
+  "text": {"enabled": true, "intro": true, "outro": true, "style": "bold"},
+  "sfx": "whoosh",
+  "speed_ramp": true,
+  "light_leak": true
+}

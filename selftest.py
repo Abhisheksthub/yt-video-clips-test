@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import campaigns, clipper, downloader, ig_oauth, instagram, jobs, library, pipeline, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
+from app import campaigns, clipper, downloader, ig_oauth, instagram, jobs, library, montage, montage_analyze, montage_mlt, montage_render, pipeline, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -360,7 +360,7 @@ with TestClient(app) as client:
     check(home.status_code == 200 and "Upload Raw Video" in home.text and "Full Reel Edit" in home.text,
           "GET / serves the UI with upload + edit modes")
     check("#/youtube" in home.text and "#/upload" in home.text and "#/edit" in home.text
-          and "#/ugc" in home.text and "#/campaigns" in home.text and "#/saved" in home.text and "hashchange" in home.text,
+          and "#/ugc" in home.text and "#/montage" in home.text and "#/campaigns" in home.text and "#/saved" in home.text and "hashchange" in home.text,
           "UI exposes hash routes for the sidebar views")
     check("Write script" in home.text and "Assemble ad" in home.text and "Saved Videos" in home.text,
           "UI includes the UGC ad builder and Saved Videos")
@@ -812,6 +812,289 @@ Script:
     transcript = json.loads((Path(settings.jobs_dir) / messy_done["job_id"] / "transcript.json").read_text())
     said = " ".join(seg["text"] for seg in transcript["segments"]).lower()
     check("stock photo" not in said and "0 to 3" not in said, "captions use spoken lines only")
+
+    # ---- Transition reel ----
+    click = tmp / "click.wav"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=1000:duration=0.04", "-af", "apad=pad_dur=0.46",
+                    "-t", "0.5", str(tmp / "click-one.wav")], capture_output=True)
+    # 120 BPM click track: a short tone every half second.
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "aevalsrc=if(lt(mod(t\\,0.5)\\,0.04)\\,0.8*sin(2*PI*1000*t)\\,0):s=22050:d=4",
+                    str(click)], capture_output=True)
+    beats = montage_analyze.detect_beats(click, tmp / "beat-work")
+    check(beats["beats"] and 100 <= beats["bpm"] <= 140, f"click track tempo is near 120 BPM ({beats['bpm']})")
+    gaps = [beats["beats"][i + 1] - beats["beats"][i] for i in range(len(beats["beats"]) - 1)]
+    check(gaps and abs(sorted(gaps)[len(gaps) // 2] - 0.5) < 0.08, "detected beats land on the half-second clicks")
+
+    ref = tmp / "ref-cuts.mp4"
+    subprocess.run(["ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "color=c=red:s=320x568:d=1",
+                    "-f", "lavfi", "-i", "color=c=blue:s=320x568:d=1",
+                    "-f", "lavfi", "-i", "color=c=white:s=320x568:d=1",
+                    "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0,fps=30",
+                    "-pix_fmt", "yuv420p", str(ref)], capture_output=True)
+    cuts = montage_analyze.detect_cuts(ref)
+    check(len(cuts["cuts"]) >= 3 and any(abs(c - 1.0) < 0.2 for c in cuts["cuts"]) and any(abs(c - 2.0) < 0.2 for c in cuts["cuts"]),
+          f"reference cut detection finds the known color cuts ({cuts['cuts']})")
+    continuous = tmp / "continuous.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x568:r=30:d=7.7",
+                    "-vf", "eq=brightness='0.08*sin(t)':eval=frame,crop=320:568:x='20*sin(t)':y=0",
+                    "-pix_fmt", "yuv420p", str(continuous)], capture_output=True)
+    one = montage_analyze.detect_cuts(continuous)
+    check(len(one["cuts"]) == 1 and one["shots"] and abs(one["duration"] - 7.7) < 0.2,
+          f"a continuous pan with brightness change stays one shot ({one['cuts']})")
+    warm = tmp / "warm.mp4"
+    cool = tmp / "cool.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0xc46a2d:s=160x280:d=1", "-pix_fmt", "yuv420p", str(warm)], capture_output=True)
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x2d4ac4:s=160x280:d=1", "-pix_fmt", "yuv420p", str(cool)], capture_output=True)
+    warm_look = montage_analyze.color_look(warm)
+    cool_look = montage_analyze.color_look(cool)
+    check(warm_look["warmth"] > cool_look["warmth"] + 0.15, "color look extraction separates warm and cool clips")
+    heuristic = montage_analyze.detect_cuts(continuous)
+    unsure = montage_analyze.apply_gemini_cuts(heuristic, {"confident": False, "cuts": [
+        {"time": 0, "confidence": 0.95}, {"time": 2.0, "confidence": 0.95}]})
+    check(unsure["cuts"] == heuristic["cuts"] and unsure.get("source") == "heuristic",
+          "unconfident Gemini leaves the local cut list")
+    sure = montage_analyze.apply_gemini_cuts(dict(heuristic, source="heuristic"), {"confident": True, "cuts": [
+        {"time": 0.0, "confidence": 0.96}, {"time": 2.4, "confidence": 0.91}, {"time": 5.0, "confidence": 0.4}]})
+    check(sure.get("source") == "gemini" and sure["cuts"] == [0.0, 2.4] and sure["confidence"][1] == 0.91,
+          "confident Gemini cuts replace the local detector and keep per-cut confidence")
+    real_verify = montage_analyze.gemini_verify_cuts
+    real_describe = montage_analyze.gemini_describe_shots
+    settings.gemini_api_key = "test-key"
+    montage_analyze.gemini_verify_cuts = lambda path: {"confident": True, "cuts": [
+        {"time": 0.0, "confidence": 0.97, "shot": "wide", "subject": "moving color bars",
+         "framing": "full frame", "camera_move": "pan",
+         "description": "moving color bars, wide, full frame, pan"}]}
+    montage_analyze.gemini_describe_shots = lambda path, shots: [
+        {"shot": "wide", "subject": "moving color bars", "framing": "full frame",
+         "camera_move": "pan", "description": "moving color bars, wide, full frame, pan"}]
+    gem = montage_analyze.analyze_reference(continuous, tmp / "gem-work")
+    check(gem.get("cut_source") == "gemini" and gem["cuts"] == [0.0] and "color bars" in gem["shot_notes"][0]["description"],
+          "mocked Gemini verification keeps one confident shot and a real description")
+    montage_analyze.gemini_verify_cuts = lambda path: {"confident": False, "cuts": [
+        {"time": 0, "confidence": 0.2}, {"time": 3.0, "confidence": 0.2}]}
+    local = montage_analyze.analyze_reference(continuous, tmp / "gem-work-2")
+    check(local.get("cut_source") == "heuristic" and len(local["cuts"]) == 1,
+          "low-confidence Gemini does not invent cuts on a one-shot reference")
+    montage_analyze.gemini_verify_cuts = real_verify
+    montage_analyze.gemini_describe_shots = real_describe
+    settings.gemini_api_key = ""
+    plain_note = montage_analyze.describe_shot(continuous, 1.0, 1.0)
+    check(plain_note["shot"] != "detail" and ("unknown shot type" in plain_note["description"] or plain_note["shot"] in ("wide", "medium", "close-up", "text")),
+          "offline shot notes say unknown shot type instead of a repeated label")
+    grade = montage_render._grade_filter({"grade": {"contrast": 1.8, "saturation": 1.9, "vignette": 0.1, "grain": 0.01}}, None)
+    check("contrast=1.250" in grade and "saturation=1.250" in grade and "vignette" not in grade and "noise=" not in grade,
+          "grade defaults stay restrained")
+    land = tmp / "face-land.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=gray:s=640x360:d=0.6", "-pix_fmt", "yuv420p", str(land)],
+                   capture_output=True)
+    import cv2
+    real_cascade = cv2.CascadeClassifier
+
+    class FakeCascade:
+        def empty(self):
+            return False
+        def detectMultiScale(self, *a, **k):
+            return [(480, 80, 90, 90)]
+
+    cv2.CascadeClassifier = lambda *a, **k: FakeCascade()
+    crop_x = montage_render.face_crop_x(land, 0.1, 1080, 1920)
+    cv2.CascadeClassifier = real_cascade
+    check(crop_x != "(iw-ow)/2" and float(crop_x) > 40, f"face-aware crop shifts toward the detected face ({crop_x})")
+
+    montage_clips = []
+    for i, color in enumerate(("red", "blue", "white")):
+        path = tmp / f"montage-{i}.mp4"
+        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={color}:s=360x640:d=2", "-pix_fmt", "yuv420p", str(path)], capture_output=True)
+        montage_clips.append(path)
+    ref_song = tmp / "ref-song.mp4"
+    subprocess.run(["ffmpeg", "-y", "-i", str(ref), "-i", str(click), "-shortest", "-c:v", "copy", "-c:a", "aac", str(ref_song)],
+                   capture_output=True)
+    created_m = client.post("/api/montage", json={"title": "Beat reel"})
+    check(created_m.status_code == 200 and created_m.json()["id"], "transition reel project created")
+    mid = created_m.json()["id"]
+    with ref_song.open("rb") as fh:
+        ref_up = client.post(f"/api/montage/{mid}/reference", files={"file": ("ref.mp4", fh, "video/mp4")})
+    check(ref_up.status_code == 200, "reference reel upload")
+    analyzed = client.post(f"/api/montage/{mid}/analyze")
+    skill = analyzed.json().get("skill") or {}
+    check(analyzed.status_code == 200 and skill.get("slots") and skill.get("length"),
+          "reference analysis writes a reel skill")
+    check(all("confidence" in slot for slot in skill["slots"]), "skill slots carry per-cut confidence")
+    prog = analyzed.json().get("progress") or {}
+    log = prog.get("log") or []
+    percents = [row.get("percent") or 0 for row in log]
+    check(prog.get("percent") == 100 and percents == sorted(percents) and any(row.get("stage") == "building skill" for row in log),
+          "analysis progress reaches 100 with a monotonic stage log")
+    unsaved = client.post("/api/montage", json={"title": "Unsaved"}).json()
+    with ref_song.open("rb") as fh:
+        client.post(f"/api/montage/{unsaved['id']}/reference", files={"file": ("ref.mp4", fh, "video/mp4")})
+    client.post(f"/api/montage/{unsaved['id']}/analyze")
+    client.post(f"/api/montage/{unsaved['id']}/generate")
+    failed = {}
+    for _ in range(40):
+        failed = client.get(f"/api/montage/{unsaved['id']}").json()
+        if failed.get("status") in ("error", "ready"):
+            break
+        time.sleep(0.2)
+    check(failed.get("status") == "error" and "Save the skill" in (failed.get("error") or ""),
+          "generate refuses an unsaved skill and records the error on the progress bar")
+    check(analyzed.json().get("shot_list") and analyzed.json()["shot_list"][0].startswith("Slot 1:"),
+          "skill produces a clips-needed shot list")
+    saved_skill = client.post("/api/reel-skills", json={"project_id": mid, "name": "Color cuts"})
+    check(saved_skill.status_code == 200 and saved_skill.json().get("name") == "Color cuts", "reel skill can be saved")
+    # Upload the matching clips in reverse order so auto-arrange has to fix the sequence.
+    for path in reversed(montage_clips):
+        with path.open("rb") as fh:
+            up = client.post(f"/api/montage/{mid}/clips", files={"file": (path.name, fh, "video/mp4")})
+        check(up.status_code == 200, f"montage clip upload {path.name}")
+    arranged = client.post(f"/api/montage/{mid}/arrange")
+    notes = " ".join(arranged.json().get("arrange_notes") or [])
+    placements = arranged.json().get("placements") or []
+    check(arranged.status_code == 200 and placements and "Moved clip" in notes,
+          f"shuffled clips are auto-arranged with a reason ({notes})")
+    planned = arranged
+    timeline = planned.json().get("timeline") or []
+    beat_times = ((planned.json().get("skill") or {}).get("music") or {}).get("beats") or []
+    aligned = timeline and beat_times and all(
+        slot["start"] == 0 or min(abs(slot["start"] - b) for b in beat_times) < 0.12 for slot in timeline
+    )
+    check(planned.status_code == 200 and len(timeline) >= 3 and aligned, "skill cuts and transitions sit on the beat map")
+    mlt_path = Path(settings.data_dir) / "montage" / mid / "project.mlt"
+    montage_mlt.build_mlt(planned.json(), mlt_path)
+    info = montage_mlt.inspect_mlt(mlt_path)
+    check(info["root"] == "mlt" and info["clips"] >= len(timeline) and info["transitions"] >= 1,
+          "MLT XML is valid and matches the timeline clip and transition count")
+    slow_id = timeline[0]["id"]
+    fast_id = timeline[1]["id"]
+    client.patch(f"/api/montage/{mid}/timeline/{slow_id}", json={"speed": 0.5, "ramp_in": 0.5, "ramp_out": 0.5})
+    sped = client.patch(f"/api/montage/{mid}/timeline/{fast_id}", json={"speed": 2.0, "ramp_in": 1.8, "ramp_out": 0.5, "reverse": False})
+    slots = sped.json().get("timeline") or []
+    check(slots[0]["speed"] == 0.5 and slots[1]["speed"] == 2.0 and slots[1]["ramp_out"] == 0.5,
+          "timeline speed, ramp, and slow-mo controls persist")
+    from app.montage_speed import ramp_segments
+    ramp = ramp_segments(1.0, 1.0, 1.8, 0.45)
+    check(len(ramp) >= 4 and abs(sum(s["duration"] for s in ramp) - 1.0) < 0.02 and ramp[0]["speed"] > ramp[-1]["speed"],
+          "speed ramp splits a slot into easing constant-speed segments")
+    montage_mlt.build_mlt(sped.json(), mlt_path)
+    check(montage_mlt.inspect_mlt(mlt_path)["timewarps"] >= 2, "MLT project uses timewarp producers for speed changes")
+    client.patch(f"/api/montage/{mid}", json={"smooth_slowmo": False})
+    rendered = montage_render.assemble(mid)
+    reel = Path(settings.data_dir) / "montage" / mid / "reel.mp4"
+    probe = render.probe(reel)
+    skill_len = float((client.get(f"/api/montage/{mid}").json().get("skill") or {}).get("length") or 0)
+    check(rendered["status"] == "ready" and reel.is_file() and probe["width"] == 1080 and probe["height"] == 1920 and probe["has_audio"],
+          f"transition reel renders ({rendered.get('engine')})")
+    check(skill_len and abs(float(probe.get("duration") or 0) - skill_len) < 0.45,
+          f"finished reel matches the reference length ({probe.get('duration')} vs {skill_len})")
+    review = montage_render.review_render(reel)
+    check(review["checked"] >= 6 and review["black_frames"] == 0, "sampled reel frames are not black")
+    check(probe.get("has_audio"), "finished reel keeps a soundtrack")
+    if montage_render.melt_available():
+        check((Path(settings.data_dir) / "montage" / mid / "reel-melt.mp4").is_file(),
+              "melt still renders the Shotcut project when installed")
+    else:
+        forced = montage_render.assemble(mid, force_ffmpeg=True)
+        check(forced.get("engine") == "ffmpeg", "FFmpeg fallback renders when melt is missing")
+    saved_m = client.get("/api/saved?source=transition_reel").json()["videos"]
+    check(any(v["id"] == rendered.get("saved_id") and v["source_type"] == "transition_reel" for v in saved_m),
+          "transition reel auto-saves to Saved Videos")
+    check(client.get(f"/api/montage/{mid}/project.mlt").status_code == 200, "Shotcut project file downloads")
+    check(client.get(f"/edit/{rendered['job_id']}/{rendered['clip_id']}").status_code == 200,
+          "transition reel can be opened in Edit Studio")
+    low = tmp / "lowfps.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=s=160x280:r=12:d=0.6", "-pix_fmt", "yuv420p", str(low)],
+                   capture_output=True)
+    from app.montage_speed import smooth_source
+    cached = smooth_source(low, tmp / "smooth-cache", True)
+    check(cached != low and cached.is_file(), "smooth slow-mo caches an interpolated clip")
+    again = smooth_source(low, tmp / "smooth-cache", True)
+    check(again == cached, "interpolated slow-mo clip is reused from cache")
+
+    # Multi-clip uploader: append, reorder, remove, photos, and a no-reference edit.
+    plain = client.post("/api/montage", json={"title": "Clips and song"}).json()
+    plain_id = plain["id"]
+    uploaded_ids = []
+    for path in montage_clips[:2]:
+        with path.open("rb") as fh:
+            up = client.post(f"/api/montage/{plain_id}/clips", files={"file": (path.name, fh, "video/mp4")})
+        check(up.status_code == 200, f"no-reference clip upload {path.name}")
+        uploaded_ids = [c["id"] for c in up.json()["clips"]]
+    photo = tmp / "still.jpg"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=orange:s=480x640:d=1", "-frames:v", "1", "-update", "1", str(photo)],
+                   capture_output=True)
+    with photo.open("rb") as fh:
+        photo_up = client.post(f"/api/montage/{plain_id}/clips", files={"file": ("still.jpg", fh, "image/jpeg")})
+    photo_clip = photo_up.json()["clips"][-1]
+    check(photo_up.status_code == 200 and photo_clip.get("kind") == "image" and photo_clip.get("duration", 0) >= 3,
+          "photo upload becomes a timed still with motion")
+    check(len(photo_up.json()["clips"]) == 3, "additional clips append instead of replacing the set")
+    ordered = list(reversed(photo_up.json()["clips"]))
+    reordered = client.patch(f"/api/montage/{plain_id}", json={"clips": ordered}).json()
+    check([c["id"] for c in reordered["clips"]] == [c["id"] for c in ordered], "clip reorder persists")
+    removed = client.delete(f"/api/montage/{plain_id}/clips/{reordered['clips'][0]['id']}").json()
+    check(len(removed["clips"]) == 2 and all(c["id"] != reordered["clips"][0]["id"] for c in removed["clips"]),
+          "one clip can be removed")
+    with click.open("rb") as fh:
+        client.post(f"/api/montage/{plain_id}/song", files={"file": ("click.wav", fh, "audio/wav")})
+    client.patch(f"/api/montage/{plain_id}", json={"vibe": "vibrant-travel", "length": 10, "smooth_slowmo": False})
+    planned_plain = client.post(f"/api/montage/{plain_id}/plan")
+    check(planned_plain.status_code == 200 and planned_plain.json().get("timeline") and not (planned_plain.json().get("skill") or {}).get("slots"),
+          "clips and a song build an edit without a reference")
+    plain_render = montage_render.assemble(plain_id)
+    check(plain_render.get("status") == "ready", f"no-reference transition reel renders ({plain_render.get('error', '')})")
+    plain_reel = Path(settings.data_dir) / "montage" / plain_id / "reel.mp4"
+    plain_review = montage_render.review_render(plain_reel)
+    check(plain_review["checked"] >= 6 and plain_review["black_frames"] == 0, "clips-and-song reel has no black sampled frames")
+    plain_slots = plain_render.get("timeline") or client.get(f"/api/montage/{plain_id}").json().get("timeline") or []
+    check(plain_slots and all((slot.get("transition") or "crossfade") in ("crossfade", "flash") for slot in plain_slots[1:]),
+          "a simple clips and song edit uses crossfades, with flash only on a drop")
+    tone = tmp / "tone.wav"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", str(tone)], capture_output=True)
+    with tone.open("rb") as fh:
+        client.post(f"/api/montage/{plain_id}/song", files={"file": ("tone.wav", fh, "audio/wav")})
+    client.post(f"/api/montage/{plain_id}/plan")
+    montage_render.assemble(plain_id, force_ffmpeg=True)
+    tone_reel = Path(settings.data_dir) / "montage" / plain_id / "reel.mp4"
+    tone_dur = montage_analyze.probe_duration(tone_reel)
+    mid_wav = tmp / "tone-mid.wav"
+    end_wav = tmp / "tone-end.wav"
+    subprocess.run(["ffmpeg", "-y", "-ss", f"{tone_dur / 2:.3f}", "-t", "0.2", "-i", str(tone_reel), "-vn", str(mid_wav)], capture_output=True)
+    subprocess.run(["ffmpeg", "-y", "-ss", f"{max(0.0, tone_dur - 0.16):.3f}", "-t", "0.14", "-i", str(tone_reel), "-vn", str(end_wav)], capture_output=True)
+
+    def _wav_rms(path):
+        proc = subprocess.run(["ffmpeg", "-i", str(path), "-af", "astats=metadata=1:reset=0", "-f", "null", "-"],
+                              capture_output=True, text=True)
+        vals = [float(x) for x in re.findall(r"RMS level dB: (-?[\d.]+)", proc.stderr)]
+        return vals[-1] if vals else -99
+
+    check(_wav_rms(end_wav) < _wav_rms(mid_wav) - 2.0,
+          f"song fades at the end instead of cutting mid-beat ({_wav_rms(end_wav):.1f} vs {_wav_rms(mid_wav):.1f})")
+    merged = client.post(f"/api/montage/{mid}/slots", json={"action": "merge", "index": 0})
+    check(merged.status_code == 200 and len(merged.json()["skill"]["slots"]) < len(skill["slots"]),
+          "adjacent skill slots can be merged")
+    one_clip = client.post("/api/montage", json={"title": "One clip"}).json()
+    with montage_clips[0].open("rb") as fh:
+        client.post(f"/api/montage/{one_clip['id']}/clips", files={"file": ("one.mp4", fh, "video/mp4")})
+    client.post(f"/api/montage/{one_clip['id']}/skill/{saved_skill.json()['id']}")
+    reused = client.post(f"/api/montage/{one_clip['id']}/arrange")
+    check(reused.status_code == 200 and reused.json().get("timeline"),
+          "fewer clips than slots still builds a timeline")
+    cancel_id = client.post("/api/montage", json={"title": "Cancel me"}).json()["id"]
+    with montage_clips[0].open("rb") as fh:
+        client.post(f"/api/montage/{cancel_id}/clips", files={"file": ("one.mp4", fh, "video/mp4")})
+    with click.open("rb") as fh:
+        client.post(f"/api/montage/{cancel_id}/song", files={"file": ("click.wav", fh, "audio/wav")})
+    client.post(f"/api/montage/{cancel_id}/plan")
+    client.post(f"/api/montage/{cancel_id}/render")
+    client.post(f"/api/montage/{cancel_id}/cancel")
+    cancelled = {}
+    for _ in range(80):
+        cancelled = client.get(f"/api/montage/{cancel_id}").json()
+        if cancelled.get("status") in ("ready", "error", "cancelled") or cancelled.get("cancel"):
+            break
+        time.sleep(0.2)
+    check(cancelled.get("cancel") is True, "render cancel flag is stored")
 
     # ---- Campaigns ----
     daily = campaigns.schedule_dates(campaigns.normalize({

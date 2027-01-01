@@ -145,6 +145,12 @@ const tooBig = await small.dispatchFetch(BASE + "/api/jobs/upload", {
 });
 const tooBigBody = await tooBig.json();
 check(tooBig.status === 413 && /1 MB/.test(tooBigBody.detail), "gateway rejects uploads over the configured body limit");
+const tooBigClip = await small.dispatchFetch(BASE + "/api/montage/aaaaaaaaaaaa/clips", {
+  method: "POST", redirect: "manual",
+  headers: { ...auth, Origin: BASE, "Content-Type": "application/octet-stream" },
+  body: "x".repeat(2 * 1024 * 1024),
+});
+check(tooBigClip.status === 413, "each montage clip upload is checked against the gateway limit");
 try { await small.dispose(); } catch {}
 
 const boundary = "----rfupload";

@@ -51,6 +51,7 @@ button:disabled{opacity:.45}
         <button class="ghost" id="showCurr" type="button">Current render</button>
       </div>
       <a id="savedLink" href="/#/saved">Saved ✓ — view in Saved Videos</a>
+      <div class="bar" style="height:8px;background:#1a1a25;border-radius:99px;overflow:hidden;margin:8px 0"><i id="studioBar" style="display:block;height:100%;width:0;background:linear-gradient(90deg,#ff5c8a,#ffb347)"></i></div>
       <p class="msg" id="status"></p>
       <div class="err" id="err"></div>
     </div>
@@ -229,7 +230,13 @@ $("render").onclick = async () => {
     const timer = setInterval(async () => {
       const job = await api("/api/jobs/" + jobId);
       const clip = (job.clips || []).find(c => c.id === clipId);
-      if (!clip || clip.status === "rendering") return;
+      if (clip && clip.status === "rendering") {
+        $("studioBar").style.width = (clip.progress || 40) + "%";
+        $("status").textContent = "Rendering… " + (clip.progress || 40) + "%";
+        return;
+      }
+      if (!clip) return;
+      $("studioBar").style.width = clip.status === "ready" ? "100%" : "0";
       clearInterval(timer);
       $("render").disabled = false;
       if (clip.status === "error") $("err").textContent = clip.error || "Render failed";

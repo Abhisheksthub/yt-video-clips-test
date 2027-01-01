@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import campaigns, downloader, ig_oauth, instagram, jobs, library, pipeline, publishers, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload
+from . import campaigns, downloader, ig_oauth, instagram, jobs, library, montage, montage_analyze, montage_render, montage_skill, pipeline, publishers, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload
 from .config import BASE_DIR, settings
 
 app = FastAPI(title="ReelForge", docs_url=None, redoc_url=None)
@@ -195,6 +195,8 @@ def health():
         "publishers": publishers.list_platforms(),
         "ugc_voices": ugc_media.voice_options(),
         "ugc_voice_engine": ugc_media.active_engine(),
+        "melt": montage_render.melt_available(),
+        "montage_styles": [{"id": s["id"], "label": s.get("label") or s["id"]} for s in montage.load_styles()],
         "ugc_voice_engine_label": ugc_media.engine_label(),
         "gemini_media": bool(settings.gemini_api_key),
     }
@@ -1015,6 +1017,350 @@ def ugc_ad_file(project_id: str, ext: str, aspect: str = "9:16"):
     if not path.is_file():
         raise HTTPException(404, "Ad is not rendered yet")
     return FileResponse(path, media_type="video/mp4" if ext == "mp4" else "image/jpeg")
+
+
+def _montage_or_404(project_id: str) -> dict:
+    if not ID_RE.match(project_id):
+        raise HTTPException(404, "Transition reel not found")
+    project = montage.get(project_id)
+    if not project:
+        raise HTTPException(404, "Transition reel not found")
+    return project
+
+
+@app.get("/api/montage")
+def list_montage():
+    return {"projects": montage.list_projects(), "styles": montage.load_styles(), "melt": montage_render.melt_available()}
+
+
+@app.post("/api/montage")
+async def create_montage(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        body = {}
+    return montage.create(str(body.get("title") or ""))
+
+
+@app.get("/api/montage/{project_id}")
+def get_montage(project_id: str):
+    return _montage_or_404(project_id)
+
+
+@app.patch("/api/montage/{project_id}")
+async def patch_montage(project_id: str, request: Request):
+    project = _montage_or_404(project_id)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Update must be a JSON object")
+    fields = {}
+    if "title" in body:
+        fields["title"] = str(body.get("title") or "Transition reel")[:120]
+    if "vibe" in body:
+        fields["vibe"] = str(body.get("vibe") or "clean-luxury")[:40]
+    if "length" in body:
+        length = int(body.get("length") or 0)
+        fields["length"] = length if length in montage.LENGTHS else 15
+    if "aspect" in body and body.get("aspect") in montage.ASPECTS:
+        fields["aspect"] = body["aspect"]
+    if "wizard" in body:
+        fields["wizard"] = str(body.get("wizard") or "reference")[:20]
+    if "smooth_slowmo" in body:
+        fields["smooth_slowmo"] = bool(body.get("smooth_slowmo"))
+    if "clips" in body and isinstance(body["clips"], list):
+        return montage.save_clips(project_id, body["clips"])
+    if "reference" in body and isinstance(body["reference"], dict):
+        ref = dict(project.get("reference") or {})
+        if "use_audio" in body["reference"]:
+            ref["use_audio"] = bool(body["reference"]["use_audio"])
+        fields["reference"] = ref
+    if "song_track" in body:
+        track = montage.bundled_song(str(body.get("song_track") or ""))
+        if not track:
+            raise HTTPException(400, "Unknown music track")
+        return montage.set_song(project_id, track, track.name, "bundled")
+    return montage.update(project_id, **fields) if fields else project
+
+
+@app.delete("/api/montage/{project_id}")
+def delete_montage(project_id: str):
+    _montage_or_404(project_id)
+    montage.delete_project(project_id)
+    return {"ok": True}
+
+
+@app.delete("/api/montage/{project_id}/clips/{clip_id}")
+def montage_clip_delete(project_id: str, clip_id: str):
+    _montage_or_404(project_id)
+    try:
+        return montage.remove_clip(project_id, clip_id)
+    except KeyError:
+        raise HTTPException(404, "Clip not found")
+
+
+@app.post("/api/montage/{project_id}/clips")
+async def montage_clip_upload(project_id: str, file: UploadFile = File(...)):
+    _montage_or_404(project_id)
+    name = Path(file.filename or "clip").name
+    ext = Path(name).suffix.lower()
+    if ext not in upload.ALLOWED_EXTS | montage.IMAGE_EXTS:
+        raise HTTPException(400, "Upload a video or a jpg, png, or webp photo.")
+    dest = montage.project_dir(project_id) / "upload" / f"{jobs.new_id()}{ext}"
+    await upload.stream_to_disk(file, dest, settings.max_upload_mb * 1024 * 1024)
+    try:
+        return montage.add_clip(project_id, dest, name)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/montage/{project_id}/song")
+async def montage_song_upload(project_id: str, file: UploadFile = File(...)):
+    _montage_or_404(project_id)
+    name = Path(file.filename or "song.mp3").name
+    ext = Path(name).suffix.lower()
+    if ext not in render.MUSIC_EXTS:
+        raise HTTPException(400, "Upload an mp3, wav, m4a, aac, or ogg song.")
+    dest = montage.project_dir(project_id) / f"upload-song{ext}"
+    await upload.stream_to_disk(file, dest, 40 * 1024 * 1024)
+    return montage.set_song(project_id, dest, name, "upload")
+
+
+@app.post("/api/montage/{project_id}/reference")
+async def montage_reference_upload(project_id: str, file: UploadFile = File(...)):
+    _montage_or_404(project_id)
+    ext = upload.extension_of(file.filename or "")
+    dest = montage.project_dir(project_id) / "upload" / f"reference{ext}"
+    await upload.stream_to_disk(file, dest, settings.max_upload_mb * 1024 * 1024)
+    return montage.set_reference(project_id, dest)
+
+
+@app.post("/api/montage/{project_id}/reference-url")
+async def montage_reference_url(project_id: str, request: Request):
+    _montage_or_404(project_id)
+    body = await request.json()
+    url = str((body or {}).get("url") or "").strip()
+    host = ""
+    try:
+        from urllib.parse import urlparse
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        host = ""
+    allowed = downloader.ALLOWED_HOSTS | {"instagram.com", "www.instagram.com", "m.instagram.com"}
+    if not url.startswith("http") or host not in allowed:
+        raise HTTPException(400, "Use a YouTube or Instagram URL for the reference reel.")
+    folder = montage.project_dir(project_id) / "reference-dl"
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        _meta, path = downloader.download(url, folder, None)
+    except Exception as exc:
+        raise HTTPException(400, f"Could not fetch that reference: {exc}")
+    return montage.set_reference(project_id, Path(path), url)
+
+
+@app.get("/api/reel-skills")
+def list_reel_skills():
+    return {"skills": montage_skill.list_skills()}
+
+
+@app.post("/api/reel-skills")
+async def save_reel_skill(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Skill must be a JSON object")
+    skill = body.get("skill") if isinstance(body.get("skill"), dict) else body
+    if body.get("project_id"):
+        project = _montage_or_404(str(body["project_id"]))
+        skill = dict(project.get("skill") or {})
+        skill["name"] = str(body.get("name") or skill.get("name") or "Reel skill")
+    if not skill.get("slots"):
+        raise HTTPException(400, "Analyze a reference before saving a skill")
+    saved = montage_skill.save_skill(skill)
+    if body.get("project_id"):
+        montage.update(str(body["project_id"]), skill=saved, skill_saved=True, wizard="clips", message="Skill saved")
+    return saved
+
+
+@app.get("/api/reel-skills/{skill_id}")
+def get_reel_skill(skill_id: str):
+    skill = montage_skill.get_skill(skill_id)
+    if not skill:
+        raise HTTPException(404, "Skill not found")
+    return skill
+
+
+@app.patch("/api/reel-skills/{skill_id}")
+async def patch_reel_skill(skill_id: str, request: Request):
+    skill = montage_skill.get_skill(skill_id)
+    if not skill:
+        raise HTTPException(404, "Skill not found")
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Skill update must be a JSON object")
+    if "name" in body:
+        skill["name"] = str(body.get("name") or skill["name"])[:80]
+    if "slots" in body and isinstance(body["slots"], list):
+        skill["slots"] = body["slots"]
+    return montage_skill.save_skill(skill)
+
+
+@app.delete("/api/reel-skills/{skill_id}")
+def delete_reel_skill(skill_id: str):
+    if not montage_skill.get_skill(skill_id):
+        raise HTTPException(404, "Skill not found")
+    montage_skill.delete_skill(skill_id)
+    return {"ok": True}
+
+
+@app.post("/api/montage/{project_id}/skill/{skill_id}")
+def apply_reel_skill(project_id: str, skill_id: str):
+    _montage_or_404(project_id)
+    skill = montage_skill.get_skill(skill_id)
+    if not skill:
+        raise HTTPException(404, "Skill not found")
+    return montage.update(project_id, skill=skill, shot_list=montage_skill.shot_list(skill),
+                          length=skill.get("length"), status="analyzed", skill_saved=True, wizard="clips",
+                          message="Skill loaded")
+
+
+@app.post("/api/montage/{project_id}/arrange")
+def montage_arrange(project_id: str):
+    _montage_or_404(project_id)
+    try:
+        return montage.arrange_clips(project_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/montage/{project_id}/analyze")
+def montage_analyze_route(project_id: str):
+    _montage_or_404(project_id)
+    try:
+        montage.update(project_id, cancel=False, progress={"stage": "starting", "percent": 1, "message": "Starting analysis", "started": __import__("time").time(), "elapsed": 0, "eta": 0, "error": "", "log": []})
+        return montage.analyze(project_id)
+    except Exception as exc:
+        montage.fail_progress(project_id, str(exc))
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/montage/{project_id}/slots")
+async def montage_slot_edit(project_id: str, request: Request):
+    _montage_or_404(project_id)
+    body = await request.json()
+    try:
+        return montage.edit_skill_slots(project_id, str(body.get("action") or ""), int(body.get("index") or 0),
+                                        body.get("at"), body.get("duration"))
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/montage/{project_id}/generate")
+def montage_generate(project_id: str):
+    project = _montage_or_404(project_id)
+    if project.get("status") in ("rendering", "generating"):
+        raise HTTPException(409, "Already working")
+    montage.update(project_id, status="generating", cancel=False, error="",
+                   progress={"stage": "starting", "percent": 1, "message": "Starting", "started": __import__("time").time(), "elapsed": 0, "eta": 0, "error": "", "log": []})
+
+    def _run():
+        try:
+            current = montage.get(project_id) or {}
+            if (current.get("skill") or {}).get("slots"):
+                if not current.get("skill_saved"):
+                    raise RuntimeError("Save the skill before generating.")
+                montage.arrange_clips(project_id)
+            else:
+                montage.plan_timeline(project_id)
+            if (montage.get(project_id) or {}).get("cancel"):
+                montage.update(project_id, status="cancelled", message="Cancelled")
+                return
+            montage.set_progress(project_id, "rendering", 75, "Rendering", "rendering")
+            montage_render.assemble(project_id)
+            montage.set_progress(project_id, "saving", 100, "Saved to Saved Videos", "ready")
+        except Exception as exc:
+            montage.fail_progress(project_id, str(exc)[-500:])
+
+    _job_pool.submit(_run)
+    return {"ok": True}
+
+
+@app.post("/api/montage/{project_id}/cancel")
+def montage_cancel(project_id: str):
+    _montage_or_404(project_id)
+    return montage.update(project_id, cancel=True, message="Cancelling…")
+
+
+@app.post("/api/montage/{project_id}/plan")
+def montage_plan(project_id: str):
+    _montage_or_404(project_id)
+    try:
+        project = montage.get(project_id) or {}
+        has_reference = Path((project.get("reference") or {}).get("file") or "").is_file()
+        if has_reference and not (project.get("skill") or {}).get("slots"):
+            montage.analyze(project_id)
+        return montage.plan_timeline(project_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.patch("/api/montage/{project_id}/timeline/{slot_id}")
+async def montage_slot(project_id: str, slot_id: str, request: Request):
+    _montage_or_404(project_id)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Slot update must be a JSON object")
+    return montage.edit_slot(project_id, slot_id, body)
+
+
+@app.post("/api/montage/{project_id}/render")
+def montage_render_start(project_id: str):
+    project = _montage_or_404(project_id)
+    if project.get("status") == "rendering":
+        raise HTTPException(409, "Already rendering")
+    montage.update(project_id, status="rendering", message="Rendering transition reel", error="")
+
+    def _run():
+        try:
+            montage_render.assemble(project_id)
+        except Exception as exc:
+            montage.update(project_id, status="error", error=str(exc)[-500:], message="Render failed")
+
+    _job_pool.submit(_run)
+    return {"ok": True}
+
+
+@app.get("/api/montage/{project_id}/reel.mp4")
+def montage_reel(project_id: str, previous: int = 0):
+    project = _montage_or_404(project_id)
+    path = montage.project_dir(project_id) / ("reel-previous.mp4" if previous else "reel.mp4")
+    if not path.is_file():
+        raise HTTPException(404, "Reel is not rendered yet")
+    return FileResponse(path, media_type="video/mp4")
+
+
+@app.get("/api/montage/{project_id}/project.{ext}")
+def montage_project_file(project_id: str, ext: str):
+    _montage_or_404(project_id)
+    if ext not in ("mlt", "kdenlive"):
+        raise HTTPException(404)
+    path = montage.project_dir(project_id) / f"project.{ext}"
+    if not path.is_file():
+        project = montage.get(project_id)
+        from . import montage_mlt
+        mlt = montage.project_dir(project_id) / "project.mlt"
+        montage_mlt.build_mlt(project, mlt)
+        montage_mlt.build_kdenlive(project, mlt, montage.project_dir(project_id) / "project.kdenlive")
+    if not path.is_file():
+        raise HTTPException(404, "Project file is not ready")
+    return FileResponse(path, media_type="application/xml", filename=f"transition-reel.{ext}")
+
+
+@app.get("/api/montage/{project_id}/clips/{clip_id}/thumb")
+def montage_thumb(project_id: str, clip_id: str):
+    project = _montage_or_404(project_id)
+    clip = next((c for c in project.get("clips") or [] if c["id"] == clip_id), None)
+    path = Path((clip or {}).get("thumb") or "")
+    if not clip or not path.is_file():
+        raise HTTPException(404, "No thumbnail")
+    return FileResponse(path, media_type="image/jpeg")
 
 
 def _campaign_or_404(campaign_id: str) -> dict:
