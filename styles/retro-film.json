@@ -1,0 +1,11 @@
+{
+  "id": "retro-film",
+  "label": "Retro film",
+  "pacing": {"beats_per_cut": 2, "min_shot": 0.45, "max_shot": 1.6, "drop_beats": 1},
+  "transitions": ["flash", "glitch", "crossfade"],
+  "grade": {"contrast": 1.1, "saturation": 0.86, "warmth": 0.12, "brightness": 0.01, "vignette": 0.4, "grain": 0.16, "bw": false},
+  "text": {"enabled": true, "intro": true, "outro": false, "style": "film"},
+  "sfx": "whoosh",
+  "speed_ramp": false,
+  "light_leak": true
+}

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import campaigns, clipper, downloader, ig_oauth, instagram, jobs, library, pipeline, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
+from app import campaigns, clipper, downloader, ig_oauth, instagram, jobs, library, montage, montage_analyze, montage_mlt, montage_render, pipeline, render, storage, studio, style, trends, ugc, ugc_media, ugc_render, upload  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -360,7 +360,7 @@ with TestClient(app) as client:
     check(home.status_code == 200 and "Upload Raw Video" in home.text and "Full Reel Edit" in home.text,
           "GET / serves the UI with upload + edit modes")
     check("#/youtube" in home.text and "#/upload" in home.text and "#/edit" in home.text
-          and "#/ugc" in home.text and "#/campaigns" in home.text and "#/saved" in home.text and "hashchange" in home.text,
+          and "#/ugc" in home.text and "#/montage" in home.text and "#/campaigns" in home.text and "#/saved" in home.text and "hashchange" in home.text,
           "UI exposes hash routes for the sidebar views")
     check("Write script" in home.text and "Assemble ad" in home.text and "Saved Videos" in home.text,
           "UI includes the UGC ad builder and Saved Videos")
@@ -812,6 +812,122 @@ Script:
     transcript = json.loads((Path(settings.jobs_dir) / messy_done["job_id"] / "transcript.json").read_text())
     said = " ".join(seg["text"] for seg in transcript["segments"]).lower()
     check("stock photo" not in said and "0 to 3" not in said, "captions use spoken lines only")
+
+    # ---- Transition reel ----
+    click = tmp / "click.wav"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=1000:duration=0.04", "-af", "apad=pad_dur=0.46",
+                    "-t", "0.5", str(tmp / "click-one.wav")], capture_output=True)
+    # 120 BPM click track: a short tone every half second.
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "aevalsrc=if(lt(mod(t\\,0.5)\\,0.04)\\,0.8*sin(2*PI*1000*t)\\,0):s=22050:d=4",
+                    str(click)], capture_output=True)
+    beats = montage_analyze.detect_beats(click, tmp / "beat-work")
+    check(beats["beats"] and 100 <= beats["bpm"] <= 140, f"click track tempo is near 120 BPM ({beats['bpm']})")
+    gaps = [beats["beats"][i + 1] - beats["beats"][i] for i in range(len(beats["beats"]) - 1)]
+    check(gaps and abs(sorted(gaps)[len(gaps) // 2] - 0.5) < 0.08, "detected beats land on the half-second clicks")
+
+    ref = tmp / "ref-cuts.mp4"
+    subprocess.run(["ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "color=c=red:s=320x568:d=1",
+                    "-f", "lavfi", "-i", "color=c=blue:s=320x568:d=1",
+                    "-f", "lavfi", "-i", "color=c=white:s=320x568:d=1",
+                    "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0,fps=30",
+                    "-pix_fmt", "yuv420p", str(ref)], capture_output=True)
+    cuts = montage_analyze.detect_cuts(ref)
+    check(len(cuts["cuts"]) >= 3 and any(abs(c - 1.0) < 0.2 for c in cuts["cuts"]) and any(abs(c - 2.0) < 0.2 for c in cuts["cuts"]),
+          f"reference cut detection finds the known color cuts ({cuts['cuts']})")
+    warm = tmp / "warm.mp4"
+    cool = tmp / "cool.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0xc46a2d:s=160x280:d=1", "-pix_fmt", "yuv420p", str(warm)], capture_output=True)
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x2d4ac4:s=160x280:d=1", "-pix_fmt", "yuv420p", str(cool)], capture_output=True)
+    warm_look = montage_analyze.color_look(warm)
+    cool_look = montage_analyze.color_look(cool)
+    check(warm_look["warmth"] > cool_look["warmth"] + 0.15, "color look extraction separates warm and cool clips")
+
+    montage_clips = []
+    for i, color in enumerate(("red", "blue", "white")):
+        path = tmp / f"montage-{i}.mp4"
+        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={color}:s=360x640:d=2", "-pix_fmt", "yuv420p", str(path)], capture_output=True)
+        montage_clips.append(path)
+    ref_song = tmp / "ref-song.mp4"
+    subprocess.run(["ffmpeg", "-y", "-i", str(ref), "-i", str(click), "-shortest", "-c:v", "copy", "-c:a", "aac", str(ref_song)],
+                   capture_output=True)
+    created_m = client.post("/api/montage", json={"title": "Beat reel"})
+    check(created_m.status_code == 200 and created_m.json()["id"], "transition reel project created")
+    mid = created_m.json()["id"]
+    with ref_song.open("rb") as fh:
+        ref_up = client.post(f"/api/montage/{mid}/reference", files={"file": ("ref.mp4", fh, "video/mp4")})
+    check(ref_up.status_code == 200, "reference reel upload")
+    analyzed = client.post(f"/api/montage/{mid}/analyze")
+    skill = analyzed.json().get("skill") or {}
+    check(analyzed.status_code == 200 and skill.get("slots") and skill.get("length"),
+          "reference analysis writes a reel skill")
+    check(analyzed.json().get("shot_list") and analyzed.json()["shot_list"][0].startswith("Slot 1:"),
+          "skill produces a clips-needed shot list")
+    saved_skill = client.post("/api/reel-skills", json={"project_id": mid, "name": "Color cuts"})
+    check(saved_skill.status_code == 200 and saved_skill.json().get("name") == "Color cuts", "reel skill can be saved")
+    # Upload the matching clips in reverse order so auto-arrange has to fix the sequence.
+    for path in reversed(montage_clips):
+        with path.open("rb") as fh:
+            up = client.post(f"/api/montage/{mid}/clips", files={"file": (path.name, fh, "video/mp4")})
+        check(up.status_code == 200, f"montage clip upload {path.name}")
+    arranged = client.post(f"/api/montage/{mid}/arrange")
+    notes = " ".join(arranged.json().get("arrange_notes") or [])
+    placements = arranged.json().get("placements") or []
+    check(arranged.status_code == 200 and placements and "Moved clip" in notes,
+          f"shuffled clips are auto-arranged with a reason ({notes})")
+    planned = arranged
+    timeline = planned.json().get("timeline") or []
+    beat_times = ((planned.json().get("skill") or {}).get("music") or {}).get("beats") or []
+    aligned = timeline and beat_times and all(
+        slot["start"] == 0 or min(abs(slot["start"] - b) for b in beat_times) < 0.12 for slot in timeline
+    )
+    check(planned.status_code == 200 and len(timeline) >= 3 and aligned, "skill cuts and transitions sit on the beat map")
+    mlt_path = Path(settings.data_dir) / "montage" / mid / "project.mlt"
+    montage_mlt.build_mlt(planned.json(), mlt_path)
+    info = montage_mlt.inspect_mlt(mlt_path)
+    check(info["root"] == "mlt" and info["clips"] >= len(timeline) and info["transitions"] >= 1,
+          "MLT XML is valid and matches the timeline clip and transition count")
+    slow_id = timeline[0]["id"]
+    fast_id = timeline[1]["id"]
+    client.patch(f"/api/montage/{mid}/timeline/{slow_id}", json={"speed": 0.5, "ramp_in": 0.5, "ramp_out": 0.5})
+    sped = client.patch(f"/api/montage/{mid}/timeline/{fast_id}", json={"speed": 2.0, "ramp_in": 1.8, "ramp_out": 0.5, "reverse": False})
+    slots = sped.json().get("timeline") or []
+    check(slots[0]["speed"] == 0.5 and slots[1]["speed"] == 2.0 and slots[1]["ramp_out"] == 0.5,
+          "timeline speed, ramp, and slow-mo controls persist")
+    from app.montage_speed import ramp_segments
+    ramp = ramp_segments(1.0, 1.0, 1.8, 0.45)
+    check(len(ramp) >= 4 and abs(sum(s["duration"] for s in ramp) - 1.0) < 0.02 and ramp[0]["speed"] > ramp[-1]["speed"],
+          "speed ramp splits a slot into easing constant-speed segments")
+    montage_mlt.build_mlt(sped.json(), mlt_path)
+    check(montage_mlt.inspect_mlt(mlt_path)["timewarps"] >= 2, "MLT project uses timewarp producers for speed changes")
+    client.patch(f"/api/montage/{mid}", json={"smooth_slowmo": False})
+    rendered = montage_render.assemble(mid)
+    reel = Path(settings.data_dir) / "montage" / mid / "reel.mp4"
+    probe = render.probe(reel)
+    skill_len = float((client.get(f"/api/montage/{mid}").json().get("skill") or {}).get("length") or 0)
+    check(rendered["status"] == "ready" and reel.is_file() and probe["width"] == 1080 and probe["height"] == 1920 and probe["has_audio"],
+          f"transition reel renders ({rendered.get('engine')})")
+    check(skill_len and abs(float(probe.get("duration") or 0) - skill_len) < 0.45,
+          f"finished reel matches the reference length ({probe.get('duration')} vs {skill_len})")
+    if montage_render.melt_available():
+        check(rendered.get("engine") == "melt", "melt renders the transition reel when installed")
+    else:
+        forced = montage_render.assemble(mid, force_ffmpeg=True)
+        check(forced.get("engine") == "ffmpeg", "FFmpeg fallback renders when melt is missing")
+    saved_m = client.get("/api/saved?source=transition_reel").json()["videos"]
+    check(any(v["id"] == rendered.get("saved_id") and v["source_type"] == "transition_reel" for v in saved_m),
+          "transition reel auto-saves to Saved Videos")
+    check(client.get(f"/api/montage/{mid}/project.mlt").status_code == 200, "Shotcut project file downloads")
+    check(client.get(f"/edit/{rendered['job_id']}/{rendered['clip_id']}").status_code == 200,
+          "transition reel can be opened in Edit Studio")
+    low = tmp / "lowfps.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=s=160x280:r=12:d=0.6", "-pix_fmt", "yuv420p", str(low)],
+                   capture_output=True)
+    from app.montage_speed import smooth_source
+    cached = smooth_source(low, tmp / "smooth-cache", True)
+    check(cached != low and cached.is_file(), "smooth slow-mo caches an interpolated clip")
+    again = smooth_source(low, tmp / "smooth-cache", True)
+    check(again == cached, "interpolated slow-mo clip is reused from cache")
 
     # ---- Campaigns ----
     daily = campaigns.schedule_dates(campaigns.normalize({

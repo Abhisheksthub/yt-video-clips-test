@@ -1,0 +1,11 @@
+{
+  "id": "black-white",
+  "label": "Black and white",
+  "pacing": {"beats_per_cut": 1, "min_shot": 0.4, "max_shot": 1.4, "drop_beats": 1},
+  "transitions": ["flash", "fade", "zoom"],
+  "grade": {"contrast": 1.25, "saturation": 0.0, "warmth": 0.0, "brightness": 0.0, "vignette": 0.3, "grain": 0.08, "bw": true},
+  "text": {"enabled": true, "intro": true, "outro": true, "style": "minimal"},
+  "sfx": "whoosh",
+  "speed_ramp": true,
+  "light_leak": false
+}

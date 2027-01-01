@@ -22,6 +22,8 @@ A Cloudflare Worker (login + website) in front of this app on your PC, reached t
 
 Requires **Python 3.10+** and **FFmpeg** on your PATH (`ffmpeg -version`). Windows: `winget install ffmpeg` · Mac: `brew install ffmpeg` · Ubuntu: `sudo apt install ffmpeg`.
 
+Transition Reel renders with **MLT** when `melt` is installed. Mac: `brew install mlt`. Ubuntu: `sudo apt install melt`. Without `melt`, the reel still renders with FFmpeg and the app says so. The `.mlt` and `.kdenlive` project files are written either way.
+
 ```bash
 cd reelforge
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
@@ -47,6 +49,12 @@ With **no keys at all** the app still works: it transcribes locally and picks cl
 Quality is noticeably lower, with no AI-written hooks or trend matching.
 
 No plugins are needed. There is nothing to install in your browser.
+
+## Transition Reel
+
+**Transition Reel** follows reference, skill, clips, edit, final video. Analyze a reference reel to get a saved Reel Skill: slot timings, shot descriptions, transitions, beat alignment, and grade. The skill produces a clips-needed list. Upload clips in that order. ReelForge checks them, rearranges a poor order, and explains each move. A manual timeline placement stays locked. The edit keeps the reference length and puts cuts on the skill beat map. Each slot can use slow motion, fast forward, reverse, freeze frame, or a speed ramp. Smooth slow motion can interpolate frames when the source frame rate is low; turn that off for a faster render. Reference audio can be reused only if you have the rights; a different song re-fits the cuts to its beats.
+
+Finished reels land in Saved Videos with the Transition Reel badge. Download the Shotcut `.mlt` or the `.kdenlive` project to keep editing by hand. Vibe files are documented in [docs/EDITING_STYLES.md](docs/EDITING_STYLES.md).
 
 ## Delete videos and jobs
 

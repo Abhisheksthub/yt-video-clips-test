@@ -1,0 +1,11 @@
+{
+  "id": "clean-luxury",
+  "label": "Clean luxury",
+  "pacing": {"beats_per_cut": 2, "min_shot": 0.7, "max_shot": 2.4, "drop_beats": 1},
+  "transitions": ["crossfade", "fade"],
+  "grade": {"contrast": 1.06, "saturation": 0.96, "warmth": 0.02, "brightness": 0.02, "vignette": 0.18, "grain": 0.0, "bw": false},
+  "text": {"enabled": true, "intro": true, "outro": true, "style": "luxury"},
+  "sfx": "",
+  "speed_ramp": false,
+  "light_leak": false
+}
